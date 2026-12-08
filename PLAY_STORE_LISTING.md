@@ -30,6 +30,16 @@ All live status information is sourced directly from the Cook County Sheriff's O
 
 Discharge processing times vary and may take up to 5 hours or longer depending on administrative review, property clearance, or holds. Wait estimates are informational only.
 
+## Ready-to-Upload Store Graphics (`play-store-assets/`)
+- **App Icon (512×512 PNG):** `play-store-assets/icon_512x512.png`
+- **Feature Graphic (1024×500 PNG):** `play-store-assets/feature_graphic_1024x500.png`
+- **Phone Screenshots (1080×2400 PNG):**
+  1. `play-store-assets/screenshots/01_queue_night_shift_live_stats.png`
+  2. `play-store-assets/screenshots/02_queue_daylight.png`
+  3. `play-store-assets/screenshots/03_statistics_trend_and_wait.png`
+  4. `play-store-assets/screenshots/04_shift_controls_and_watchlist.png`
+- **Privacy Policy URL:** `https://github.com/oyesanyf/CookJailRelease/blob/main/PRIVACY_POLICY.md`
+
 ## Google Play Console Pre-Publish Checklist
 1. **Government Apps Declaration (Play Console -> App Content):**
    - Select **No** ("Not an official government app").
