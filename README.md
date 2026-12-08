@@ -4,6 +4,28 @@ An independent, privacy-first Android application built for Chicago community su
 
 > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. All live status data is read directly from the public [Cook County Sheriff's Office Detainee Discharge Tracker](https://iic.ccsheriff.org/DetaineeDischarge).
 
+## Download & Install on Android (APK)
+
+Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required):
+
+1. **Download the signed APK** on your Android phone:
+   - **Direct Download (`v1.0.0`, 1.82 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0.apk
+   - **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
+2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.0.0.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
+3. **Allow installation from your browser / Files app** (first time only):
+   - If Android shows *"For your security, your phone currently isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** ON → tap **Back**.
+4. **Confirm install:**
+   - Tap **Install**.
+   - If Google Play Protect shows *"Unrecognized app"* or *"Blocked by Play Protect"* (expected for direct APK installs signed with a community key prior to Play Store listing), tap **More details** → **Install anyway**.
+5. **Open `Cook Release Monitor`:**
+   - On launch, the app automatically syncs the live Cook County discharge board.
+   - *(Optional)* To get local notifications for pinned booking numbers or shift alerts on Android 13+, open the **Shift & Info** tab and tap **Enable Android Notifications**.
+
+### Verify APK Integrity (Optional)
+- **Package ID:** `org.chicago.cookjailrelease`
+- **APK SHA-256:** `f920dd4c7ebf78cd5c9b33f56cd315dfd0422536239e1b49f36b5682f1eae457`
+- **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
+
 ## Key Features
 
 - **Real-Time 4-Column CCSO MvcGrid Scraper**: Fetches Page 1 for the official CCSO server clock and total page count, then fetches remaining pages concurrently (`Semaphore(4)`) using lightweight `X-Requested-With: XMLHttpRequest` partial HTML requests (~4.8 KB per page).
