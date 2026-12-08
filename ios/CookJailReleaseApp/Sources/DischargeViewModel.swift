@@ -11,7 +11,7 @@ final class DischargeViewModel: ObservableObject {
     @Published var snapshot: QueueSnapshot?
     @Published var searchQuery = ""
     @Published var filterCategory: FilterCategory = .all
-    @Published var sortOrder: SortOrder = .releasePriority
+    @Published var sortOrder: QueueSortOrder = .releasePriority
     @Published var watchlist: [WatchlistEntry] = []
     @Published var preferences: AppPreferences = AppPreferences()
     @Published var errorMessage: String?

@@ -356,7 +356,7 @@ struct QueueView: View {
                     Text("Sort:")
                         .font(.caption)
                         .foregroundColor(.secondary)
-                    ForEach(SortOrder.allCases, id: \.self) { order in
+                    ForEach(QueueSortOrder.allCases, id: \.self) { order in
                         let selected = viewModel.sortOrder == order
                         Button(order.rawValue) {
                             viewModel.sortOrder = order

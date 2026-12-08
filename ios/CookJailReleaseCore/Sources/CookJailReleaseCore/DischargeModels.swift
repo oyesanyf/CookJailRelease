@@ -7,7 +7,7 @@ public enum DischargeCategory: String, Codable, CaseIterable, Sendable {
     case discharged = "DISCHARGED"
 }
 
-public enum SortOrder: String, CaseIterable, Sendable {
+public enum QueueSortOrder: String, CaseIterable, Sendable {
     case releasePriority = "Release Priority"
     case boardOrder = "Official Board Page"
     case bookingNumberDesc = "Newest Booking #"
