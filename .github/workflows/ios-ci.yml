@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-and-test:
     runs-on: macos-latest
@@ -99,3 +102,65 @@ jobs:
           name: ios-simulator-app
           path: ios/dist/CookCountyReleaseMonitor-iOS-Simulator.app.zip
           retention-days: 14
+
+      - name: Publish unsigned .ipa and updated notes to GitHub Release v1.0.0
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            IPA_PATH="ios/dist/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa"
+            IPA_SHA256="$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')"
+            IPA_BYTES="$(wc -c < "$IPA_PATH" | tr -d ' ')"
+            gh release upload v1.0.0 "$IPA_PATH" --clobber
+
+            python3 - "$IPA_BYTES" "$IPA_SHA256" <<'PY'
+          import pathlib, sys
+          ipa_bytes = int(sys.argv[1])
+          ipa_sha = sys.argv[2]
+          notes = f"""# Cook County Release Monitor v1.0.0
+
+          Independent, privacy-first **Android & iPhone (iOS)** application for Chicago community support volunteers and family members waiting outside Cook County Department of Corrections (Division 5, 2700 S. California Ave).
+
+          > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. Official public source: https://iic.ccsheriff.org/DetaineeDischarge
+
+          ## Direct Android Install (`.apk`)
+
+          1. Download **`CookCountyReleaseMonitor-v1.0.0.apk`** below on your Android phone (Android 8.0+).
+          2. Open the downloaded `.apk` file and allow **"Install unknown apps"** for your browser/Files app if prompted.
+          3. If Play Protect prompts *"Unrecognized app"* (brand-new signing key prior to Play Store listing), tap **More details -> Install anyway**.
+
+          ## Direct iPhone Install (`.ipa`, iOS 16+)
+
+          Apple does not allow installing unsigned `.ipa` files directly from Safari — install it for free from any **Windows PC or Mac** using your free Apple ID:
+
+          1. Download **`CookCountyReleaseMonitor-v1.0.0-unsigned.ipa`** below on your Windows PC or Mac.
+          2. Install **[Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) or **[AltStore](https://altstore.io/)**.
+          3. Plug your iPhone into your computer via USB, unlock it, and tap **Trust This Computer**.
+          4. Drag **`CookCountyReleaseMonitor-v1.0.0-unsigned.ipa`** into Sideloadly, enter your free Apple ID, and click **Start**.
+          5. On your iPhone (first time only):
+             - If prompted for **Developer Mode** (iOS 16+), go to **Settings -> Privacy & Security -> Developer Mode**, turn it **ON**, and restart.
+             - Go to **Settings -> General -> VPN & Device Management** -> tap your Apple ID -> tap **Trust**.
+          6. Open **Cook Release** on your iPhone. *(Free Apple ID signatures renew every 7 days via Sideloadly/AltStore; your watchlist and history stay saved.)*
+
+          ## Highlights in v1.0.0
+
+          - **Live Queue Decision Banner & KPI Strip:** Instantly separates **Imminent (`Being Discharged`)**, **Actively Reviewing**, **Blocked / `NO GO` Holds** (excluded from active wait estimates), and **Discharged (`YES`)**.
+          - **Live Stats Bar & Queue Length Trend:** Mean, Median (P50), IQR (25-75%), Standard Deviation, average/peak queue length across shift polls with sparkline trend chart, rolling 60-minute release pace, and Queue Clearance ETA.
+          - **Instant Booking Lookup & Pinned Watchlist:** Search any booking number across all board pages, pin bookings (even before they appear on the board) for local notifications, or jump directly to the Cook County Inmate Locator.
+          - **Overnight Shift Ergonomics:** Night-Shift dark theme, Daylight theme, safe 3-minute Shift Mode auto-refresh, Keep Screen Awake, offline cache fallback, and one-tap **Shift Handoff Report** sharing (Messages/Signal/WhatsApp/SMS).
+          - **Zero Tracking:** All observation history (`72h` rolling window) and watchlists stay strictly on-device.
+
+          ## Integrity Verification
+
+          - **App / Bundle ID:** `org.chicago.cookjailrelease`
+          - **Android APK:** `CookCountyReleaseMonitor-v1.0.0.apk` (1,821,044 bytes)
+            - **SHA-256:** `f920dd4c7ebf78cd5c9b33f56cd315dfd0422536239e1b49f36b5682f1eae457`
+            - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
+          - **iPhone IPA (arm64 unsigned):** `CookCountyReleaseMonitor-v1.0.0-unsigned.ipa` ({ipa_bytes:,} bytes)
+            - **SHA-256:** `{ipa_sha}`
+          """
+          pathlib.Path("ios/dist/release_notes_v1.0.0.md").write_text(notes.strip() + "\n", encoding="utf-8")
+          PY
+            gh release edit v1.0.0 --notes-file ios/dist/release_notes_v1.0.0.md
+          fi
