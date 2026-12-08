@@ -71,6 +71,28 @@ data class BookingTransition(
     val progressPercent: Int
 )
 
+data class QueueSample(
+    val timestampMs: Long,
+    val activeQueueLength: Int,
+    val imminentCount: Int,
+    val noGoHoldCount: Int,
+    val dischargedCount: Int,
+    val meanEstimatedWaitMin: Double
+)
+
+data class QueueLengthStats(
+    val sampleCount: Int,
+    val currentLength: Int,
+    val meanLength: Double,
+    val medianLength: Double,
+    val minLength: Int,
+    val maxLength: Int,
+    val stdDevLength: Double,
+    val deltaFromPrevious: Int?,
+    val trendPerHour: Double?,
+    val recentSamples: List<QueueSample>
+)
+
 data class QueueStatistics(
     val totalBoardCount: Int,
     val imminentCount: Int,
@@ -78,6 +100,9 @@ data class QueueStatistics(
     val totalActivelyReleasingCount: Int,
     val noGoHoldCount: Int,
     val dischargedOnBoardCount: Int,
+
+    // Longitudinal queue length statistics (mean/avg queue length, peak, trend, sparkline)
+    val queueLengthStats: QueueLengthStats,
 
     // Cross-sectional wait estimates across actively releasing detainees only (minutes)
     val meanEstimatedWaitMin: Double,

@@ -5,6 +5,8 @@ import org.chicago.cookjailrelease.model.AppPreferences
 import org.chicago.cookjailrelease.model.DetaineeRecord
 import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.ObservationRecord
+import org.chicago.cookjailrelease.model.QueueLengthStats
+import org.chicago.cookjailrelease.model.QueueSample
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import org.chicago.cookjailrelease.model.QueueStatistics
 import org.chicago.cookjailrelease.model.ThemePreference
@@ -43,6 +45,7 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
     constructor(context: Context) : this(context.filesDir)
 
     private val observationsFile: File get() = File(baseDir, "observations.json")
+    private val queueHistoryFile: File get() = File(baseDir, "queue_history.json")
     private val snapshotFile: File get() = File(baseDir, "last_snapshot.json")
 
     @Synchronized
@@ -90,6 +93,45 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
     }
 
     @Synchronized
+    override fun loadQueueHistory(): List<QueueSample> {
+        val root = AtomicJsonFile.readObject(queueHistoryFile) ?: return emptyList()
+        val arr = root.optJSONArray("samples") ?: return emptyList()
+        val result = ArrayList<QueueSample>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            result.add(
+                QueueSample(
+                    timestampMs = o.optLong("timestampMs", 0L),
+                    activeQueueLength = o.optInt("activeQueueLength", 0),
+                    imminentCount = o.optInt("imminentCount", 0),
+                    noGoHoldCount = o.optInt("noGoHoldCount", 0),
+                    dischargedCount = o.optInt("dischargedCount", 0),
+                    meanEstimatedWaitMin = o.optDouble("meanEstimatedWaitMin", 0.0)
+                )
+            )
+        }
+        return result
+    }
+
+    @Synchronized
+    override fun saveQueueHistory(samples: List<QueueSample>) {
+        val arr = JSONArray()
+        for (sample in samples) {
+            arr.put(
+                JSONObject().apply {
+                    put("timestampMs", sample.timestampMs)
+                    put("activeQueueLength", sample.activeQueueLength)
+                    put("imminentCount", sample.imminentCount)
+                    put("noGoHoldCount", sample.noGoHoldCount)
+                    put("dischargedCount", sample.dischargedCount)
+                    put("meanEstimatedWaitMin", sample.meanEstimatedWaitMin)
+                }
+            )
+        }
+        AtomicJsonFile.writeObject(queueHistoryFile, JSONObject().put("samples", arr))
+    }
+
+    @Synchronized
     override fun loadCachedSnapshot(): QueueSnapshot? {
         val root = AtomicJsonFile.readObject(snapshotFile) ?: return null
         return try {
@@ -116,13 +158,60 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
                 )
             }
             val s = root.getJSONObject("statistics")
+            val qlObj = s.optJSONObject("queueLengthStats")
+            val activeCountFallback = s.optInt("totalActivelyReleasingCount", 0)
+            val recentSamples = mutableListOf<QueueSample>()
+            val recentArr = qlObj?.optJSONArray("recentSamples")
+            if (recentArr != null) {
+                for (i in 0 until recentArr.length()) {
+                    val o = recentArr.optJSONObject(i) ?: continue
+                    recentSamples.add(
+                        QueueSample(
+                            timestampMs = o.optLong("timestampMs", 0L),
+                            activeQueueLength = o.optInt("activeQueueLength", 0),
+                            imminentCount = o.optInt("imminentCount", 0),
+                            noGoHoldCount = o.optInt("noGoHoldCount", 0),
+                            dischargedCount = o.optInt("dischargedCount", 0),
+                            meanEstimatedWaitMin = o.optDouble("meanEstimatedWaitMin", 0.0)
+                        )
+                    )
+                }
+            }
+            val queueLengthStats = if (qlObj != null) {
+                QueueLengthStats(
+                    sampleCount = qlObj.optInt("sampleCount", recentSamples.size),
+                    currentLength = qlObj.optInt("currentLength", activeCountFallback),
+                    meanLength = qlObj.optDouble("meanLength", activeCountFallback.toDouble()),
+                    medianLength = qlObj.optDouble("medianLength", activeCountFallback.toDouble()),
+                    minLength = qlObj.optInt("minLength", activeCountFallback),
+                    maxLength = qlObj.optInt("maxLength", activeCountFallback),
+                    stdDevLength = qlObj.optDouble("stdDevLength", 0.0),
+                    deltaFromPrevious = if (qlObj.isNull("deltaFromPrevious")) null else qlObj.optInt("deltaFromPrevious"),
+                    trendPerHour = if (qlObj.isNull("trendPerHour")) null else qlObj.optDouble("trendPerHour"),
+                    recentSamples = recentSamples
+                )
+            } else {
+                QueueLengthStats(
+                    sampleCount = 1,
+                    currentLength = activeCountFallback,
+                    meanLength = activeCountFallback.toDouble(),
+                    medianLength = activeCountFallback.toDouble(),
+                    minLength = activeCountFallback,
+                    maxLength = activeCountFallback,
+                    stdDevLength = 0.0,
+                    deltaFromPrevious = null,
+                    trendPerHour = null,
+                    recentSamples = emptyList()
+                )
+            }
             val stats = QueueStatistics(
                 totalBoardCount = s.optInt("totalBoardCount", records.size),
                 imminentCount = s.optInt("imminentCount", 0),
                 activeProcessingCount = s.optInt("activeProcessingCount", 0),
-                totalActivelyReleasingCount = s.optInt("totalActivelyReleasingCount", 0),
+                totalActivelyReleasingCount = activeCountFallback,
                 noGoHoldCount = s.optInt("noGoHoldCount", 0),
                 dischargedOnBoardCount = s.optInt("dischargedOnBoardCount", 0),
+                queueLengthStats = queueLengthStats,
                 meanEstimatedWaitMin = s.optDouble("meanEstimatedWaitMin", 0.0),
                 medianEstimatedWaitMin = s.optDouble("medianEstimatedWaitMin", 0.0),
                 iqrWaitMin = s.optInt("iqrLow", 0) to s.optInt("iqrHigh", 0),
@@ -183,6 +272,32 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
             )
         }
         val st = snapshot.statistics
+        val ql = st.queueLengthStats
+        val recentArr = JSONArray()
+        for (sample in ql.recentSamples) {
+            recentArr.put(
+                JSONObject().apply {
+                    put("timestampMs", sample.timestampMs)
+                    put("activeQueueLength", sample.activeQueueLength)
+                    put("imminentCount", sample.imminentCount)
+                    put("noGoHoldCount", sample.noGoHoldCount)
+                    put("dischargedCount", sample.dischargedCount)
+                    put("meanEstimatedWaitMin", sample.meanEstimatedWaitMin)
+                }
+            )
+        }
+        val qlObj = JSONObject().apply {
+            put("sampleCount", ql.sampleCount)
+            put("currentLength", ql.currentLength)
+            put("meanLength", ql.meanLength)
+            put("medianLength", ql.medianLength)
+            put("minLength", ql.minLength)
+            put("maxLength", ql.maxLength)
+            put("stdDevLength", ql.stdDevLength)
+            put("deltaFromPrevious", ql.deltaFromPrevious ?: JSONObject.NULL)
+            put("trendPerHour", ql.trendPerHour ?: JSONObject.NULL)
+            put("recentSamples", recentArr)
+        }
         val statsObj = JSONObject().apply {
             put("totalBoardCount", st.totalBoardCount)
             put("imminentCount", st.imminentCount)
@@ -190,6 +305,7 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
             put("totalActivelyReleasingCount", st.totalActivelyReleasingCount)
             put("noGoHoldCount", st.noGoHoldCount)
             put("dischargedOnBoardCount", st.dischargedOnBoardCount)
+            put("queueLengthStats", qlObj)
             put("meanEstimatedWaitMin", st.meanEstimatedWaitMin)
             put("medianEstimatedWaitMin", st.medianEstimatedWaitMin)
             put("iqrLow", st.iqrWaitMin.first)

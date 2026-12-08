@@ -141,6 +141,8 @@ class DischargeRepositoryTest {
         assertEquals(DischargeCategory.IMMINENT, reloaded.records.first().category)
         assertTrue(reloaded.isFromOfflineCache)
         assertEquals(20, store.loadObservations().size)
+        assertEquals(1, store.loadQueueHistory().size)
+        assertEquals(18, store.loadQueueHistory().first().activeQueueLength)
     }
 
     @Test

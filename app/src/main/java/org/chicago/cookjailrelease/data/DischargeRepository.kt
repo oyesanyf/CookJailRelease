@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.chicago.cookjailrelease.analytics.QueueAnalyticsEngine
 import org.chicago.cookjailrelease.model.ObservationRecord
+import org.chicago.cookjailrelease.model.QueueSample
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import java.io.IOException
 import java.time.Clock
@@ -22,6 +23,8 @@ import java.util.concurrent.TimeUnit
 interface ObservationPersistence {
     fun loadObservations(): Map<String, ObservationRecord>
     fun saveObservations(records: Map<String, ObservationRecord>)
+    fun loadQueueHistory(): List<QueueSample>
+    fun saveQueueHistory(samples: List<QueueSample>)
     fun loadCachedSnapshot(): QueueSnapshot?
     fun saveCachedSnapshot(snapshot: QueueSnapshot)
 }
@@ -31,12 +34,21 @@ class InMemoryObservationPersistence : ObservationPersistence {
     private var observations: Map<String, ObservationRecord> = emptyMap()
 
     @Volatile
+    private var queueHistory: List<QueueSample> = emptyList()
+
+    @Volatile
     private var cachedSnapshot: QueueSnapshot? = null
 
     override fun loadObservations(): Map<String, ObservationRecord> = observations
 
     override fun saveObservations(records: Map<String, ObservationRecord>) {
         observations = records
+    }
+
+    override fun loadQueueHistory(): List<QueueSample> = queueHistory
+
+    override fun saveQueueHistory(samples: List<QueueSample>) {
+        queueHistory = samples
     }
 
     override fun loadCachedSnapshot(): QueueSnapshot? = cachedSnapshot
@@ -147,12 +159,15 @@ class DischargeRepository(
                 val records = parser.buildRecords(dedupedRows, todayChicago = todayChicago)
 
                 val priorObservations = persistence.loadObservations()
+                val priorHistory = persistence.loadQueueHistory()
                 val analyticsResult = analyticsEngine.recordAndCompute(
                     currentRecords = records,
                     existingObservations = priorObservations,
-                    nowMs = nowMs
+                    nowMs = nowMs,
+                    existingQueueHistory = priorHistory
                 )
                 persistence.saveObservations(analyticsResult.updatedObservations)
+                persistence.saveQueueHistory(analyticsResult.updatedQueueHistory)
 
                 val built = QueueSnapshot(
                     records = records,

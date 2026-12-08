@@ -32,6 +32,11 @@ object ShiftReportFormatter {
             appendLine("- Actively Reviewing/Processing: ${st.activeProcessingCount}")
             appendLine("- Blocked / NO GO Holds: ${st.noGoHoldCount}")
             appendLine("- Discharged (YES): ${st.dischargedOnBoardCount}")
+            val ql = st.queueLengthStats
+            appendLine(
+                "- Queue Length: Current ${ql.currentLength} | Mean ${String.format(Locale.US, "%.1f", ql.meanLength)} | " +
+                    "Range ${ql.minLength}-${ql.maxLength} (n=${ql.sampleCount} polls)"
+            )
             appendLine()
 
             if (st.totalActivelyReleasingCount == 0) {

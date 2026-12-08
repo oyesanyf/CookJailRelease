@@ -169,4 +169,42 @@ class QueueAnalyticsEngineTest {
         val res = engine.recordAndCompute(emptyList(), stale, nowMs)
         assertTrue(res.updatedObservations.isEmpty())
     }
+
+    @Test
+    fun queueLengthTimeSeries_computesMeanMedianPeakDeltaTrend_andDeduplicatesRapidPolls() {
+        val t0 = 1_700_000_000_000L
+        val t15m = t0 + 15L * 60_000L
+        val t30m = t0 + 30L * 60_000L
+        val t30m10s = t30m + 10_000L // Within 30s -> should overwrite latest sample, not double-count
+
+        fun activeList(n: Int) = (1..n).map { i ->
+            makeRecord("20261207%03d".format(i), DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0)
+        }
+
+        val r1 = engine.recordAndCompute(activeList(10), emptyMap(), t0, emptyList())
+        assertEquals(1, r1.statistics.queueLengthStats.sampleCount)
+        assertEquals(10.0, r1.statistics.queueLengthStats.meanLength, 0.001)
+        assertNull(r1.statistics.queueLengthStats.deltaFromPrevious)
+
+        val r2 = engine.recordAndCompute(activeList(8), r1.updatedObservations, t15m, r1.updatedQueueHistory)
+        assertEquals(2, r2.statistics.queueLengthStats.sampleCount)
+        assertEquals(9.0, r2.statistics.queueLengthStats.meanLength, 0.001)
+        assertEquals(-2, r2.statistics.queueLengthStats.deltaFromPrevious)
+
+        val r3 = engine.recordAndCompute(activeList(6), r2.updatedObservations, t30m, r2.updatedQueueHistory)
+        val r4 = engine.recordAndCompute(activeList(6), r3.updatedObservations, t30m10s, r3.updatedQueueHistory)
+        val ql = r4.statistics.queueLengthStats
+
+        // 3 distinct polls [10, 8, 6] (4th poll 10s later replaced 3rd in-place)
+        assertEquals(3, ql.sampleCount)
+        assertEquals(6, ql.currentLength)
+        assertEquals(8.0, ql.meanLength, 0.001)
+        assertEquals(8.0, ql.medianLength, 0.001)
+        assertEquals(6, ql.minLength)
+        assertEquals(10, ql.maxLength)
+        assertEquals(-2, ql.deltaFromPrevious)
+        // Dropped 4 people over 30m10s (~ -7.95 people/hr)
+        assertNotNull(ql.trendPerHour)
+        assertTrue(ql.trendPerHour!! < -7.0)
+    }
 }

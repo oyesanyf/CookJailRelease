@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -44,10 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import org.chicago.cookjailrelease.model.DetaineeRecord
 import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.FilterCategory
@@ -63,16 +67,26 @@ fun QueueScreen(
     onSortSelect: (SortOrder) -> Unit,
     onToggleWatch: (String) -> Unit,
     onRefresh: () -> Unit,
+    onOpenStatistics: () -> Unit,
     onOpenOfficialPortal: () -> Unit,
+    onOpenInmateLocator: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusManager = LocalFocusManager.current
     val watchedSet = remember(state.watchlist) {
         state.watchlist.map { it.bookingNumber }.toSet()
     }
 
+    val normalizedBookingQuery = remember(state.searchQuery) {
+        state.searchQuery.trim().removePrefix("#").replace("-", "").replace(" ", "")
+    }
+    val isNumericSearch = normalizedBookingQuery.isNotEmpty() && normalizedBookingQuery.all { it.isDigit() }
+
     val filteredRecords = remember(
         state.snapshot,
         state.searchQuery,
+        normalizedBookingQuery,
+        isNumericSearch,
         state.filterCategory,
         state.sortOrder,
         watchedSet
@@ -82,6 +96,8 @@ fun QueueScreen(
 
         val afterQuery = if (query.isEmpty()) {
             base
+        } else if (isNumericSearch) {
+            base.filter { it.bookingNumber.contains(normalizedBookingQuery, ignoreCase = true) }
         } else {
             base.filter {
                 it.bookingNumber.contains(query, ignoreCase = true) ||
@@ -89,13 +105,19 @@ fun QueueScreen(
             }
         }
 
-        val afterFilter = when (state.filterCategory) {
-            FilterCategory.ALL -> afterQuery
-            FilterCategory.IMMINENT -> afterQuery.filter { it.category == DischargeCategory.IMMINENT }
-            FilterCategory.ACTIVE_PROCESSING -> afterQuery.filter { it.category == DischargeCategory.ACTIVE_PROCESSING }
-            FilterCategory.NO_GO_HOLD -> afterQuery.filter { it.category == DischargeCategory.NO_GO_HOLD }
-            FilterCategory.DISCHARGED -> afterQuery.filter { it.category == DischargeCategory.DISCHARGED }
-            FilterCategory.WATCHED -> afterQuery.filter { it.bookingNumber in watchedSet }
+        // When actively searching a specific numeric booking #, search across ALL categories
+        // so an active filter chip never hides a real match!
+        val afterFilter = if (isNumericSearch) {
+            afterQuery
+        } else {
+            when (state.filterCategory) {
+                FilterCategory.ALL -> afterQuery
+                FilterCategory.IMMINENT -> afterQuery.filter { it.category == DischargeCategory.IMMINENT }
+                FilterCategory.ACTIVE_PROCESSING -> afterQuery.filter { it.category == DischargeCategory.ACTIVE_PROCESSING }
+                FilterCategory.NO_GO_HOLD -> afterQuery.filter { it.category == DischargeCategory.NO_GO_HOLD }
+                FilterCategory.DISCHARGED -> afterQuery.filter { it.category == DischargeCategory.DISCHARGED }
+                FilterCategory.WATCHED -> afterQuery.filter { it.bookingNumber in watchedSet }
+            }
         }
 
         when (state.sortOrder) {
@@ -170,6 +192,13 @@ fun QueueScreen(
                     onFilterSelect = onFilterSelect
                 )
             }
+
+            item(key = "live_stats_line") {
+                LiveQueueStatsLineCard(
+                    snapshot = snapshot,
+                    onOpenStatistics = onOpenStatistics
+                )
+            }
         } ?: run {
             if (!state.isLoading) {
                 item(key = "empty_initial") {
@@ -197,7 +226,7 @@ fun QueueScreen(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
                 label = { Text("Search Booking #") },
-                placeholder = { Text("e.g. 20260610163") },
+                placeholder = { Text("Type or paste e.g. 20260610163") },
                 leadingIcon = {
                     Icon(imageVector = Icons.Filled.Search, contentDescription = "Search")
                 },
@@ -209,7 +238,27 @@ fun QueueScreen(
                     }
                 },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Search
+                ),
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager.clearFocus() }
+                ),
+                supportingText = if (state.searchQuery.isNotBlank() && state.snapshot != null) {
+                    {
+                        val count = filteredRecords.size
+                        Text(
+                            text = if (count == 1) {
+                                "1 matching record found across all ${state.snapshot.totalPagesFetched} board pages"
+                            } else {
+                                "$count matching records found across all ${state.snapshot.totalPagesFetched} board pages"
+                            }
+                        )
+                    }
+                } else {
+                    null
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -269,9 +318,9 @@ fun QueueScreen(
 
         if (state.snapshot != null && filteredRecords.isEmpty()) {
             item(key = "no_matches") {
-                val query = state.searchQuery.trim()
-                val isDigitBooking = query.length >= 6 && query.all { it.isDigit() }
-                val alreadyWatched = query in watchedSet
+                val query = normalizedBookingQuery.ifEmpty { state.searchQuery.trim() }
+                val isDigitBooking = normalizedBookingQuery.length >= 6 && isNumericSearch
+                val alreadyWatched = normalizedBookingQuery in watchedSet
 
                 Card(
                     colors = CardDefaults.cardColors(
@@ -294,18 +343,33 @@ fun QueueScreen(
                         )
                         if (isDigitBooking) {
                             Text(
-                                text = "Detainees only appear on the board after discharge paperwork begins. Pin this booking number to alert you as soon as it appears.",
+                                text = "Detainees only appear on the board after discharge paperwork begins. Pin this booking number to alert you as soon as it appears, or check the Inmate Locator.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedButton(onClick = { onToggleWatch(query) }) {
-                                Icon(
-                                    imageVector = if (alreadyWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (alreadyWatched) "Watching #$query (Tap to Remove)" else "Watch #$query for Alerts")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onToggleWatch(normalizedBookingQuery) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (alreadyWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        if (alreadyWatched) "Watching" else "Watch #$normalizedBookingQuery",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(onClick = onOpenInmateLocator) {
+                                    Text("Inmate Locator")
+                                }
                             }
                         }
                     }
@@ -573,6 +637,145 @@ private fun KpiTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun LiveQueueStatsLineCard(
+    snapshot: QueueSnapshot,
+    onOpenStatistics: () -> Unit
+) {
+    val st = snapshot.statistics
+    val ql = st.queueLengthStats
+    val palette = LocalStatusPalette.current
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenStatistics)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "LIVE STATS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    ql.deltaFromPrevious?.let { delta ->
+                        val (chipBg, chipFg, chipText) = when {
+                            delta < 0 -> Triple(palette.imminentBg, palette.imminentFg, "↓ $delta")
+                            delta > 0 -> Triple(palette.noGoBg, palette.noGoFg, "↑ +$delta")
+                            else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Steady")
+                        }
+                        Surface(color = chipBg, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = chipText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = chipFg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Charts & Details →",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QuickStatCell(
+                    label = "Avg Queue",
+                    value = if (ql.sampleCount >= 2) {
+                        String.format(Locale.US, "%.1f", ql.meanLength)
+                    } else {
+                        ql.currentLength.toString()
+                    },
+                    sub = if (ql.sampleCount >= 2) {
+                        "Now ${ql.currentLength} • Pk ${ql.maxLength}"
+                    } else {
+                        "Active queue"
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatCell(
+                    label = "Mean Wait",
+                    value = "${st.meanEstimatedWaitMin.toInt()}m",
+                    sub = String.format(Locale.US, "%.1f hrs avg", st.meanEstimatedWaitMin / 60.0),
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatCell(
+                    label = "Median",
+                    value = "${st.medianEstimatedWaitMin.toInt()}m",
+                    sub = "IQR ${st.iqrWaitMin.first}–${st.iqrWaitMin.second}",
+                    modifier = Modifier.weight(1f)
+                )
+                QuickStatCell(
+                    label = "Pace",
+                    value = "${st.releasesLastHour}/hr",
+                    sub = when {
+                        st.totalActivelyReleasingCount == 0 -> "Clear"
+                        st.estimatedClearanceHours == null -> "Paused"
+                        else -> String.format(Locale.US, "~%.1fh ETA", st.estimatedClearanceHours)
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickStatCell(
+    label: String,
+    value: String,
+    sub: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        Text(
+            text = sub,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

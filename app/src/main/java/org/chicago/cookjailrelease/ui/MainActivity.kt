@@ -197,7 +197,9 @@ fun CookReleaseMonitorRoot(
                         onSortSelect = viewModel::selectSortOrder,
                         onToggleWatch = { booking -> viewModel.toggleWatchBooking(booking) },
                         onRefresh = viewModel::refreshQueue,
+                        onOpenStatistics = { selectedTab = 1 },
                         onOpenOfficialPortal = { openExternalUrl(DischargeRepository.OFFICIAL_PORTAL_URL) },
+                        onOpenInmateLocator = { openExternalUrl(DischargeRepository.OFFICIAL_LOCATOR_URL) },
                         modifier = contentModifier
                     )
                     1 -> StatisticsScreen(

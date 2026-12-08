@@ -58,6 +58,7 @@ class ShiftReportFormatterTest {
 
         assertTrue(report.contains("Imminent (Being Discharged): 1"))
         assertTrue(report.contains("Blocked / NO GO Holds: 1"))
+        assertTrue(report.contains("Queue Length: Current 1 | Mean 1.0"))
         assertTrue(report.contains("#20261207095"))
         assertTrue(report.contains("Family waiting at Div 5"))
         assertTrue(report.contains("#20260610163: Not currently listed"))

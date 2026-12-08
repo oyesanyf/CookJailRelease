@@ -1,5 +1,6 @@
 package org.chicago.cookjailrelease.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,17 +23,27 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import org.chicago.cookjailrelease.model.QueueLengthStats
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import org.chicago.cookjailrelease.ui.theme.LocalStatusPalette
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun StatisticsScreen(
@@ -67,6 +78,14 @@ fun StatisticsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "queue_length_trend_card") {
+            QueueLengthTrendCard(
+                ql = stats.queueLengthStats,
+                lineColor = MaterialTheme.colorScheme.primary,
+                meanColor = MaterialTheme.colorScheme.tertiary
+            )
+        }
+
         item(key = "wait_stats_card") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -325,6 +344,188 @@ fun StatisticsScreen(
                 Text("Share Shift Handoff Report (SMS / Signal / WhatsApp)")
             }
         }
+    }
+}
+
+@Composable
+private fun QueueLengthTrendCard(
+    ql: QueueLengthStats,
+    lineColor: Color,
+    meanColor: Color
+) {
+    val palette = LocalStatusPalette.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Queue Length & Shift Trend",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                ql.deltaFromPrevious?.let { delta ->
+                    val (bg, fg, label) = when {
+                        delta < 0 -> Triple(palette.imminentBg, palette.imminentFg, "↓ $delta vs last")
+                        delta > 0 -> Triple(palette.noGoBg, palette.noGoFg, "↑ +$delta vs last")
+                        else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Steady")
+                    }
+                    Surface(color = bg, shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (ql.recentSamples.size >= 2) {
+                QueueLengthSparkline(
+                    ql = ql,
+                    lineColor = lineColor,
+                    meanColor = meanColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Min ${ql.minLength}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Dashed line = Mean (${String.format(Locale.US, "%.1f", ql.meanLength)})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = meanColor
+                    )
+                    Text(
+                        text = "Peak ${ql.maxLength}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Text(
+                    text = "Recording sample #${ql.sampleCount}. Keep Shift Mode enabled or refresh over time to plot the live queue length curve.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider()
+            StatRow(label = "Current Active Queue Length", value = "${ql.currentLength} detainees")
+            StatRow(
+                label = "Mean (Average) Queue Length",
+                value = String.format(Locale.US, "%.1f (n = %d polls)", ql.meanLength, ql.sampleCount)
+            )
+            StatRow(
+                label = "Median Queue Length (50th %)",
+                value = String.format(Locale.US, "%.1f", ql.medianLength)
+            )
+            StatRow(
+                label = "Min – Peak Range (SD)",
+                value = "${ql.minLength}–${ql.maxLength} (±${String.format(Locale.US, "%.1f", ql.stdDevLength)})"
+            )
+            val trendText = when (val rate = ql.trendPerHour) {
+                null -> "Collecting ≥ 2 min of shift history"
+                else -> when {
+                    rate <= -0.5 -> String.format(Locale.US, "Draining (%.1f/hr)", rate)
+                    rate >= 0.5 -> String.format(Locale.US, "Growing (+%.1f/hr)", rate)
+                    else -> String.format(Locale.US, "Steady (%+.1f/hr)", abs(rate))
+                }
+            }
+            StatRow(label = "Net Queue Trend", value = trendText)
+        }
+    }
+}
+
+@Composable
+private fun QueueLengthSparkline(
+    ql: QueueLengthStats,
+    lineColor: Color,
+    meanColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val samples = ql.recentSamples
+    Canvas(modifier = modifier) {
+        if (samples.size < 2) return@Canvas
+        val minY = (ql.minLength - 1).coerceAtLeast(0).toFloat()
+        val maxY = (ql.maxLength + 1).coerceAtLeast(ql.minLength + 2).toFloat()
+        val spanY = (maxY - minY).coerceAtLeast(1f)
+
+        val padX = 8f
+        val padY = 10f
+        val usableW = (size.width - padX * 2).coerceAtLeast(1f)
+        val usableH = (size.height - padY * 2).coerceAtLeast(1f)
+
+        fun yFor(v: Float): Float {
+            val norm = ((v - minY) / spanY).coerceIn(0f, 1f)
+            return padY + usableH * (1f - norm)
+        }
+
+        // Mean dashed reference line
+        val meanY = yFor(ql.meanLength.toFloat())
+        drawLine(
+            color = meanColor.copy(alpha = 0.7f),
+            start = Offset(padX, meanY),
+            end = Offset(size.width - padX, meanY),
+            strokeWidth = 2.5f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+        )
+
+        val points = samples.mapIndexed { idx, s ->
+            val x = padX + (idx.toFloat() / (samples.lastIndex).coerceAtLeast(1)) * usableW
+            val y = yFor(s.activeQueueLength.toFloat())
+            Offset(x, y)
+        }
+
+        val linePath = Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 1 until points.size) {
+                lineTo(points[i].x, points[i].y)
+            }
+        }
+
+        val fillPath = Path().apply {
+            addPath(linePath)
+            lineTo(points.last().x, size.height - padY)
+            lineTo(points.first().x, size.height - padY)
+            close()
+        }
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(lineColor.copy(alpha = 0.28f), lineColor.copy(alpha = 0.02f)),
+                startY = padY,
+                endY = size.height - padY
+            )
+        )
+
+        drawPath(
+            path = linePath,
+            color = lineColor,
+            style = Stroke(width = 5f, cap = StrokeCap.Round)
+        )
+
+        // Highlight latest point
+        val last = points.last()
+        drawCircle(color = lineColor, radius = 8f, center = last)
     }
 }
 
