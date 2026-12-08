@@ -17,3 +17,19 @@ keystore.properties
 *.dex
 .navigation/
 output.json
+
+# iOS / Swift / Xcode generated artifacts
+ios/CookJailRelease.xcodeproj/
+ios/CookJailReleaseCore/.build/
+ios/CookJailReleaseCore/.swiftpm/
+ios/.build/
+ios/build/
+ios/build-debug/
+ios/build-release/
+ios/dist/
+DerivedData/
+*.xcuserdata/
+*.xcworkspace/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM

@@ -1,6 +1,6 @@
-# Cook County Release Monitor (Android)
+# Cook County Release Monitor (Android & iOS)
 
-An independent, privacy-first Android application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
+An independent, privacy-first **Android & iPhone (iOS)** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
 
 > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. All live status data is read directly from the public [Cook County Sheriff's Office Detainee Discharge Tracker](https://iic.ccsheriff.org/DetaineeDischarge).
 
@@ -55,6 +55,30 @@ Requires Android Studio (2026.2+ / bundled JDK 25) or JDK 17–25 and Android SD
 .\gradlew.bat lintDebug assembleDebug bundleRelease
 ```
 
-## Google Play Readiness
+## iPhone / iOS App (`ios/`)
 
-See [PLAY_STORE_LISTING.md](PLAY_STORE_LISTING.md) and [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for the Google Play Misleading Claims compliance checklist, Data Safety answers, and release signing instructions.
+A native **Swift + SwiftUI** iPhone & iPad app (iOS 16+, zero external dependencies) lives under [`ios/`](ios/) with full feature parity to the Android app:
+
+- **Core Swift Package (`ios/CookJailReleaseCore/`):** 4-column CCSO `MvcGrid` HTML parser, bounded concurrent `URLSession` XHR scraper, cross-sectional & 72-hour longitudinal analytics engine, on-device JSON stores, Shift Handoff Report formatter, and deterministic `XCTest` + `URLProtocol` integration tests.
+- **SwiftUI App (`ios/CookJailReleaseApp/`):** 3-tab interface (**Queue**, **Statistics** with Apple `Charts` queue-length sparkline, and **Shift & Info**), Night Shift & Daylight themes, Booking # search & pinned Watchlist, local `UNUserNotificationCenter` alerts, Keep Screen Awake, and one-tap Shift Handoff Report sharing.
+- **Xcode Project Spec (`ios/project.yml`):** Generates `CookJailRelease.xcodeproj` cleanly via [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+### Build & Install on iPhone (Mac + Xcode 15+)
+
+```bash
+# 1. Run Swift unit & URLProtocol integration tests
+cd ios/CookJailReleaseCore
+swift test
+
+# 2. Generate Xcode project and open in Xcode
+brew install xcodegen
+cd ..
+xcodegen generate
+open CookJailRelease.xcodeproj
+```
+
+Select your personal Apple ID under **Signing & Capabilities** in Xcode (free for installing directly to your own iPhone over USB) and press **Run (`Cmd+R`)**. See [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md) for TestFlight, App Store submission, and Apple Guideline 5.2.1 compliance details.
+
+## Google Play & App Store Readiness
+
+See [PLAY_STORE_LISTING.md](PLAY_STORE_LISTING.md), [ios/APP_STORE_LISTING.md](ios/APP_STORE_LISTING.md), and [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for store compliance checklists, privacy declarations, and release signing instructions.
