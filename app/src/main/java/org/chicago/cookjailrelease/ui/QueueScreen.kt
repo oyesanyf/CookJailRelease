@@ -196,7 +196,8 @@ fun QueueScreen(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
-                label = { Text("Search Booking # (e.g. 20260610163)") },
+                label = { Text("Search Booking #") },
+                placeholder = { Text("e.g. 20260610163") },
                 leadingIcon = {
                     Icon(imageVector = Icons.Filled.Search, contentDescription = "Search")
                 },

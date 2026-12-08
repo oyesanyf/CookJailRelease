@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import org.chicago.cookjailrelease.ui.theme.LocalStatusPalette
@@ -80,8 +81,9 @@ fun StatisticsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
+                    val holdLabel = if (stats.noGoHoldCount == 1) "1 NO GO hold" else "${stats.noGoHoldCount} NO GO holds"
                     Text(
-                        text = "Computed strictly across ${stats.totalActivelyReleasingCount} actively releasing detainees (${stats.noGoHoldCount} NO GO holds and ${stats.dischargedOnBoardCount} discharged excluded).",
+                        text = "Computed strictly across ${stats.totalActivelyReleasingCount} actively releasing detainees ($holdLabel and ${stats.dischargedOnBoardCount} discharged excluded).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -131,7 +133,7 @@ fun StatisticsScreen(
                     )
                     val etaText = when {
                         stats.totalActivelyReleasingCount == 0 -> "Clear now (0 active)"
-                        stats.estimatedClearanceHours == null -> "Paused (0 releases/hr observed)"
+                        stats.estimatedClearanceHours == null -> "Paused (0/hr observed)"
                         else -> String.format(Locale.US, "~%.1f hrs at current pace", stats.estimatedClearanceHours)
                     }
                     StatRow(label = "Est. Queue Clearance (ETA)", value = etaText)
@@ -330,18 +332,20 @@ fun StatisticsScreen(
 private fun StatRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End
         )
     }
 }
