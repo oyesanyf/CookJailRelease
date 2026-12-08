@@ -15,7 +15,17 @@ cd ios/CookJailReleaseCore
 swift test
 ```
 
-### Generate Xcode Project & Run on Your iPhone (Free Personal Apple ID)
+### Install Prebuilt `.ipa` on iPhone (Windows or Mac — Free via Sideloadly / AltStore)
+
+A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.0.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
+
+1. Download `CookCountyReleaseMonitor-v1.0.0-unsigned.ipa` on your Windows PC or Mac.
+2. Install [Sideloadly](https://sideloadly.io/) (or [AltStore](https://altstore.io/)).
+3. Plug in your iPhone via USB, unlock it, and tap **Trust This Computer**.
+4. Drop the `.ipa` into Sideloadly, sign in with your free Apple ID, and click **Start**.
+5. On your iPhone, enable **Settings → Privacy & Security → Developer Mode** (if prompted, restart) and trust your Apple ID under **Settings → General → VPN & Device Management**.
+
+### Generate Xcode Project & Run on Your iPhone (Mac + Free Personal Apple ID)
 
 Apple does not allow installing unsigned `.ipa` files directly from a web browser link the way Android installs `.apk` files. However, anyone with a Mac can install **Cook County Release Monitor** onto their own iPhone for free with Xcode:
 
@@ -33,8 +43,11 @@ Apple does not allow installing unsigned `.ipa` files directly from a web browse
    - Check **Automatically manage signing**.
    - Select your personal Apple ID under **Team** (no paid developer account required for personal device install).
    - If Xcode says the bundle identifier is already taken, change **Bundle Identifier** from `org.chicago.cookjailrelease` to something unique (for example `org.chicago.cookjailrelease.yourname`).
-4. Plug in your iPhone via USB, unlock it, select your iPhone at the top of Xcode, and press **Run (`Cmd+R`)**.
-5. On your iPhone, go to **Settings → General → VPN & Device Management** → tap your Apple ID → **Trust**, then open **Cook Release**.
+4. Plug in your iPhone via USB, unlock it, tap **Trust This Computer** if prompted, select your iPhone at the top of Xcode, and press **Run (`Cmd+R`)**.
+5. On your iPhone (first time only):
+   - If prompted for **Developer Mode** (iOS 16+), go to **Settings → Privacy & Security → Developer Mode**, toggle it **ON**, and restart your iPhone.
+   - Go to **Settings → General → VPN & Device Management** → tap your Apple ID → **Trust**, then open **Cook Release**.
+   - *(Optional)* Open the **Shift & Info** tab and tap **Enable iPhone Notifications** for watchlist and shift alerts.
 
 > Note: Free personal Apple ID profiles expire every 7 days and can be refreshed by clicking **Run** again in Xcode. For permanent sharing with volunteers via **TestFlight** (up to 10,000 testers via a public link) or the **Apple App Store**, enroll in the Apple Developer Program (\$99/year).
 

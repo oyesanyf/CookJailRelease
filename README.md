@@ -26,6 +26,55 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
 - **APK SHA-256:** `f920dd4c7ebf78cd5c9b33f56cd315dfd0422536239e1b49f36b5682f1eae457`
 - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
 
+## Download & Install on iPhone (iOS `.ipa`)
+
+Works on any iPhone or iPad running **iOS 16.0 or newer**.
+
+- **Direct `.ipa` Download (`v1.0.0`, unsigned arm64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+- **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
+
+> **Important Note for iPhone:** Unlike Android `.apk` files, Apple does not let iPhones install a `.ipa` directly from Safari — the `.ipa` must be signed with your free Apple ID using a computer (Windows **or** Mac) until it is published on the Apple App Store / TestFlight.
+
+### Option 1 (Easiest — Works on Windows or Mac): Install the `.ipa` with Sideloadly (Free)
+
+1. **Download the `.ipa` file** onto your Windows PC or Mac:
+   - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+2. **Install [Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) — or [AltStore](https://altstore.io/) if you prefer automatic Wi-Fi refresh.
+   - *(On Windows, install iTunes & iCloud from Apple's non-Microsoft-Store installer links listed on the Sideloadly page if you haven't already.)*
+3. **Plug your iPhone into your computer** with a USB cable, unlock your iPhone, and tap **Trust This Computer** if prompted.
+4. **Open Sideloadly:**
+   - Drag and drop `CookCountyReleaseMonitor-v1.0.0-unsigned.ipa` into the **IPA** box.
+   - Enter your free **Apple ID** email and click **Start** (enter your Apple ID password / 2FA code when asked — Sideloadly signs the app locally with Apple's servers for your phone).
+5. **Trust the app on your iPhone (first time only):**
+   - If prompted for **Developer Mode** (iOS 16+), go to **Settings → Privacy & Security → Developer Mode** → toggle **ON** and restart your iPhone.
+   - Go to **Settings → General → VPN & Device Management** → tap your Apple ID under *Developer App* → tap **Trust**.
+6. **Open `Cook Release` on your iPhone:**
+   - The app automatically syncs the live Cook County discharge board.
+   - *(Optional)* To receive local iPhone alerts for pinned booking numbers or shift changes, open the **Shift & Info** tab and tap **Enable iPhone Notifications**.
+
+> **7-Day Free Apple ID Refresh:** Free personal Apple ID signatures expire every 7 days. Re-run Sideloadly (or let AltStore / Sideloadly auto-refresh over Wi-Fi) to renew — your watchlist and shift history stay saved.
+
+### Option 2: Build & Install From Source on Mac (Free with Xcode)
+
+1. Install **Xcode** from the Mac App Store (free) and open it once to finish setup.
+2. Open **Terminal** and generate the Xcode project:
+   ```bash
+   git clone https://github.com/oyesanyf/CookJailRelease.git
+   cd CookJailRelease/ios
+   brew install xcodegen
+   xcodegen generate
+   open CookJailRelease.xcodeproj
+   ```
+3. In Xcode, select the **CookJailRelease** target → **Signing & Capabilities** → check **Automatically manage signing** → pick your personal Apple ID under **Team** (change Bundle ID if prompted).
+4. Plug in your iPhone, select it at the top of Xcode, press **Run (`Cmd+R`)**, then enable **Developer Mode** and **Trust** your Apple ID in iPhone Settings (Step 5 above).
+
+### Option 3: Share With Volunteers & Families via TestFlight or App Store
+
+To let anyone on iPhone install with a simple link (no computer, no 7-day limit):
+1. Enroll in the [Apple Developer Program](https://developer.apple.com/programs/) (\$99/year).
+2. Open `ios/CookJailRelease.xcodeproj` in Xcode, select your paid Developer Team under **Signing & Capabilities**, choose **Product → Archive**, and upload to **App Store Connect**.
+3. Create a **TestFlight Public Link** (up to 10,000 iPhone testers) or submit for **Apple App Store** review using the compliance checklist in [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md).
+
 ## Key Features
 
 - **Real-Time 4-Column CCSO MvcGrid Scraper**: Fetches Page 1 for the official CCSO server clock and total page count, then fetches remaining pages concurrently (`Semaphore(4)`) using lightweight `X-Requested-With: XMLHttpRequest` partial HTML requests (~4.8 KB per page).
@@ -63,21 +112,14 @@ A native **Swift + SwiftUI** iPhone & iPad app (iOS 16+, zero external dependenc
 - **SwiftUI App (`ios/CookJailReleaseApp/`):** 3-tab interface (**Queue**, **Statistics** with Apple `Charts` queue-length sparkline, and **Shift & Info**), Night Shift & Daylight themes, Booking # search & pinned Watchlist, local `UNUserNotificationCenter` alerts, Keep Screen Awake, and one-tap Shift Handoff Report sharing.
 - **Xcode Project Spec (`ios/project.yml`):** Generates `CookJailRelease.xcodeproj` cleanly via [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
-### Build & Install on iPhone (Mac + Xcode 15+)
+### Run iOS Unit & Integration Tests (macOS CLI)
 
 ```bash
-# 1. Run Swift unit & URLProtocol integration tests
 cd ios/CookJailReleaseCore
 swift test
-
-# 2. Generate Xcode project and open in Xcode
-brew install xcodegen
-cd ..
-xcodegen generate
-open CookJailRelease.xcodeproj
 ```
 
-Select your personal Apple ID under **Signing & Capabilities** in Xcode (free for installing directly to your own iPhone over USB) and press **Run (`Cmd+R`)**. See [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md) for TestFlight, App Store submission, and Apple Guideline 5.2.1 compliance details.
+See the **Download & Install on iPhone (iOS `.ipa`)** section above for step-by-step Sideloadly / AltStore / Xcode install instructions and [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md) for TestFlight, App Store submission, and Apple Guideline 5.2.1 compliance details.
 
 ## Google Play & App Store Readiness
 

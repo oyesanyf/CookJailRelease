@@ -55,12 +55,43 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Build unsigned arm64 iOS device app (.ipa)
+        run: |
+          xcodebuild \
+            -project ios/CookJailRelease.xcodeproj \
+            -scheme CookJailRelease \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build-device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package and verify unsigned .ipa (arm64 iOS)
+        run: |
+          mkdir -p ios/dist/Payload
+          cp -R ios/build-device/Build/Products/Release-iphoneos/CookJailRelease.app ios/dist/Payload/
+          file ios/dist/Payload/CookJailRelease.app/CookJailRelease
+          (cd ios/dist && zip -r -y CookCountyReleaseMonitor-v1.0.0-unsigned.ipa Payload)
+          rm -rf ios/dist/Payload
+          shasum -a 256 ios/dist/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+          ls -lh ios/dist/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+
       - name: Package Simulator .app bundle
         run: |
           mkdir -p ios/dist
           ditto -c -k --sequesterRsrc --keepParent \
             ios/build-release/Build/Products/Release-iphonesimulator/CookJailRelease.app \
             ios/dist/CookCountyReleaseMonitor-iOS-Simulator.app.zip
+
+      - name: Upload unsigned iOS .ipa artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-unsigned-ipa
+          path: ios/dist/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+          retention-days: 30
 
       - name: Upload iOS Simulator build artifact
         uses: actions/upload-artifact@v7
