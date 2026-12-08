@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cook Release Monitor</string>
+    <string name="channel_watchlist_name">Pinned Booking Alerts</string>
+    <string name="channel_watchlist_desc">Alerts when a watched Cook County booking number appears, enters Being Discharged, flips to Discharged, or hits a NO GO hold.</string>
+    <string name="channel_shift_name">Volunteer Shift Queue Alerts</string>
+    <string name="channel_shift_desc">Alerts when active releases enter imminent discharge or when the active release queue clears.</string>
+</resources>

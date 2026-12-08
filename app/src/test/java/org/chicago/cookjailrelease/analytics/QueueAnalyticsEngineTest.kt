@@ -1,0 +1,172 @@
+package org.chicago.cookjailrelease.analytics
+
+import org.chicago.cookjailrelease.model.DetaineeRecord
+import org.chicago.cookjailrelease.model.DischargeCategory
+import org.chicago.cookjailrelease.model.ObservationRecord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class QueueAnalyticsEngineTest {
+
+    private val engine = QueueAnalyticsEngine(retentionHours = 72L)
+
+    private fun makeRecord(
+        booking: String,
+        category: DischargeCategory,
+        status: String,
+        progress: Int,
+        waitRange: IntRange,
+        ageDays: Int?
+    ): DetaineeRecord = DetaineeRecord(
+        bookingNumber = booking,
+        progressPercent = progress,
+        dischargeStatus = status,
+        rawDischargedFlag = if (category == DischargeCategory.DISCHARGED) "YES" else "NO",
+        category = category,
+        boardPage = 1,
+        boardRowOnPage = 1,
+        priorityRank = if (category == DischargeCategory.IMMINENT || category == DischargeCategory.ACTIVE_PROCESSING) 1 else null,
+        estimatedMinutesRemaining = waitRange,
+        intakeDateIso = null,
+        intakeAgeDays = ageDays
+    )
+
+    @Test
+    fun crossSectionalStats_excludesNoGoAndDischarged_andComputesExactMoments() {
+        val records = listOf(
+            // Midpoint = 20
+            makeRecord("20261207001", DischargeCategory.IMMINENT, "Being Discharged", 100, 10..30, 0),
+            // Midpoint = 120
+            makeRecord("20261205002", DischargeCategory.ACTIVE_PROCESSING, "Clearing", 50, 60..180, 2),
+            // Midpoint = 210
+            makeRecord("20261101003", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 36),
+            // Excluded from wait stats
+            makeRecord("20250604160", DischargeCategory.NO_GO_HOLD, "NO GO - Other Case", 0, 0..0, 550),
+            makeRecord("20261207099", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0)
+        )
+
+        val result = engine.recordAndCompute(records, emptyMap(), nowMs = 1_700_000_000_000L)
+        val st = result.statistics
+
+        assertEquals(5, st.totalBoardCount)
+        assertEquals(1, st.imminentCount)
+        assertEquals(2, st.activeProcessingCount)
+        assertEquals(3, st.totalActivelyReleasingCount)
+        assertEquals(1, st.noGoHoldCount)
+        assertEquals(1, st.dischargedOnBoardCount)
+
+        // Mean of [20, 120, 210] = 350 / 3 = 116.666...
+        assertEquals(116.666, st.meanEstimatedWaitMin, 0.01)
+        // Median of [20, 120, 210] = 120
+        assertEquals(120.0, st.medianEstimatedWaitMin, 0.001)
+        // IQR: P25 = 70, P75 = 165
+        assertEquals(70 to 165, st.iqrWaitMin)
+        assertTrue(st.stdDevEstimatedWaitMin > 70.0)
+
+        // Hold rate: 1 NO GO out of 4 non-discharged = 25%
+        assertEquals(25, st.noGoHoldRatePercent)
+
+        // Cohorts across 3 actively releasing: 1 same-day (33%), 1 recent (1-7d), 1 long-term (>7d)
+        assertEquals(1, st.sameDayCount)
+        assertEquals(33, st.sameDayPercent)
+        assertEquals(1, st.recent1To7DaysCount)
+        assertEquals(1, st.longTermOver7DaysCount)
+    }
+
+    @Test
+    fun longitudinalTracking_computesEmpiricalMeanCi95_imminentToExit_andTransitions() {
+        val t0 = 1_700_000_000_000L
+        val t45m = t0 + 45L * 60_000L
+        val t60m = t0 + 60L * 60_000L
+        val t90m = t0 + 90L * 60_000L
+
+        // Poll 1: Two detainees start in Reviewing
+        val poll1 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261207001", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261207002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261207003", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0)
+            ),
+            existingObservations = emptyMap(),
+            nowMs = t0
+        )
+        assertTrue(poll1.transitions.isEmpty()) // No transitions emitted on cold start
+        assertEquals(0, poll1.statistics.observedCompletedCount)
+
+        // Poll 2 (+45m): #001 flips to Being Discharged, #003 hits NO GO
+        val poll2 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261207001", DischargeCategory.IMMINENT, "Being Discharged", 100, 5..30, 0),
+                makeRecord("20261207002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261207003", DischargeCategory.NO_GO_HOLD, "NO GO - Other Case", 0, 0..0, 0)
+            ),
+            existingObservations = poll1.updatedObservations,
+            nowMs = t45m
+        )
+        assertEquals(2, poll2.transitions.size)
+        assertTrue(poll2.transitions.any { it.bookingNumber == "20261207001" && it.newCategory == DischargeCategory.IMMINENT })
+        assertTrue(poll2.transitions.any { it.bookingNumber == "20261207003" && it.newCategory == DischargeCategory.NO_GO_HOLD })
+
+        // Poll 3 (+60m): #001 flips to Discharged (60m total, 15m from imminent -> exit)
+        val poll3 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261207001", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0),
+                makeRecord("20261207002", DischargeCategory.IMMINENT, "Being Discharged", 100, 5..30, 0),
+                makeRecord("20261207003", DischargeCategory.NO_GO_HOLD, "NO GO - Other Case", 0, 0..0, 0)
+            ),
+            existingObservations = poll2.updatedObservations,
+            nowMs = t60m
+        )
+        assertEquals(1, poll3.statistics.observedCompletedCount)
+        assertEquals(60.0, poll3.statistics.observedMeanDurationMin!!, 0.01)
+        assertNull(poll3.statistics.observedCi95HalfWidthMin) // Requires n >= 2
+        assertEquals(15.0, poll3.statistics.observedImminentToExitMeanMin!!, 0.01)
+        assertEquals(1, poll3.statistics.releasesLastHour)
+        // 1 active remaining / 1 release per hour = 1.0 hr ETA
+        assertEquals(1.0, poll3.statistics.estimatedClearanceHours!!, 0.01)
+
+        // Poll 4 (+90m): #002 flips to Discharged (90m total, 30m from imminent -> exit)
+        val poll4 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261207001", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0),
+                makeRecord("20261207002", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0),
+                makeRecord("20261207003", DischargeCategory.NO_GO_HOLD, "NO GO - Other Case", 0, 0..0, 0)
+            ),
+            existingObservations = poll3.updatedObservations,
+            nowMs = t90m
+        )
+        assertEquals(2, poll4.statistics.observedCompletedCount)
+        assertEquals(75.0, poll4.statistics.observedMeanDurationMin!!, 0.01)
+        assertEquals(75.0, poll4.statistics.observedMedianDurationMin!!, 0.01)
+        assertEquals(60, poll4.statistics.observedMinDurationMin)
+        assertEquals(90, poll4.statistics.observedMaxDurationMin)
+        assertNotNull(poll4.statistics.observedCi95HalfWidthMin)
+        assertEquals(22.5, poll4.statistics.observedImminentToExitMeanMin!!, 0.01)
+        // 0 active releasing (only NO GO + Discharged left) => clearance ETA = 0.0
+        assertEquals(0, poll4.statistics.totalActivelyReleasingCount)
+        assertEquals(0.0, poll4.statistics.estimatedClearanceHours!!, 0.001)
+    }
+
+    @Test
+    fun pruning_evictsObservationsOlderThanRetentionWindow() {
+        val nowMs = 1_700_000_000_000L
+        val oldMs = nowMs - (75L * 3_600_000L) // 75 hours ago (> 72h retention)
+        val stale = mapOf(
+            "20261201001" to ObservationRecord(
+                bookingNumber = "20261201001",
+                firstSeenMs = oldMs,
+                firstImminentMs = null,
+                dischargedAtMs = oldMs + 3_600_000L,
+                lastSeenMs = oldMs,
+                lastStatus = "Discharged",
+                lastCategory = DischargeCategory.DISCHARGED,
+                lastProgressPercent = 100
+            )
+        )
+        val res = engine.recordAndCompute(emptyList(), stale, nowMs)
+        assertTrue(res.updatedObservations.isEmpty())
+    }
+}

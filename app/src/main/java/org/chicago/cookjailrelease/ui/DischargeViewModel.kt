@@ -1,0 +1,228 @@
+package org.chicago.cookjailrelease.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.chicago.cookjailrelease.data.DischargeRepository
+import org.chicago.cookjailrelease.data.ObservationFileStore
+import org.chicago.cookjailrelease.data.PreferencesStore
+import org.chicago.cookjailrelease.data.WatchlistStore
+import org.chicago.cookjailrelease.model.AppPreferences
+import org.chicago.cookjailrelease.model.FilterCategory
+import org.chicago.cookjailrelease.model.QueueSnapshot
+import org.chicago.cookjailrelease.model.SortOrder
+import org.chicago.cookjailrelease.model.ThemePreference
+import org.chicago.cookjailrelease.model.WatchlistEntry
+import org.chicago.cookjailrelease.notifications.ShiftAlertNotifier
+import org.chicago.cookjailrelease.worker.BackgroundMonitorWorker
+
+data class DischargeUiState(
+    val isLoading: Boolean = false,
+    val snapshot: QueueSnapshot? = null,
+    val searchQuery: String = "",
+    val filterCategory: FilterCategory = FilterCategory.ALL,
+    val sortOrder: SortOrder = SortOrder.RELEASE_PRIORITY,
+    val watchlist: List<WatchlistEntry> = emptyList(),
+    val preferences: AppPreferences = AppPreferences(),
+    val errorMessage: String? = null,
+    val nextAutoRefreshInSec: Int? = null,
+    val trackedObservationsCount: Int = 0
+)
+
+class DischargeViewModel(application: Application) : AndroidViewModel(application) {
+
+    companion object {
+        const val AUTO_REFRESH_INTERVAL_SECONDS = 180 // Safe 3-minute interval
+    }
+
+    private val observationStore = ObservationFileStore(application)
+    private val watchlistStore = WatchlistStore(application)
+    private val preferencesStore = PreferencesStore(application)
+    private val repository = DischargeRepository(persistence = observationStore)
+    private val notifier = ShiftAlertNotifier(application)
+
+    private val _uiState = MutableStateFlow(
+        DischargeUiState(
+            snapshot = repository.getLastCachedSnapshot(),
+            watchlist = watchlistStore.load(),
+            preferences = preferencesStore.load(),
+            trackedObservationsCount = observationStore.loadObservations().size
+        )
+    )
+    val uiState: StateFlow<DischargeUiState> = _uiState.asStateFlow()
+
+    private var autoRefreshJob: Job? = null
+
+    init {
+        notifier.ensureChannels()
+        if (_uiState.value.preferences.autoRefreshEnabled) {
+            startAutoRefreshLoop()
+        }
+        refreshQueue()
+    }
+
+    fun refreshQueue() {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            val previousSnapshot = _uiState.value.snapshot
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+
+            val result = repository.fetchFullQueueSnapshot()
+            result.onSuccess { freshSnapshot ->
+                val currentState = _uiState.value
+                notifier.dispatchAlertsForSnapshot(
+                    previousSnapshot = previousSnapshot,
+                    currentSnapshot = freshSnapshot,
+                    watchlist = currentState.watchlist,
+                    prefs = currentState.preferences
+                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        snapshot = freshSnapshot,
+                        errorMessage = null,
+                        trackedObservationsCount = observationStore.loadObservations().size
+                    )
+                }
+            }.onFailure { error ->
+                val cached = _uiState.value.snapshot ?: repository.getLastCachedSnapshot()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        snapshot = cached?.copy(isFromOfflineCache = true),
+                        errorMessage = buildFriendlyError(error)
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun selectFilter(category: FilterCategory) {
+        _uiState.update { it.copy(filterCategory = category) }
+    }
+
+    fun selectSortOrder(order: SortOrder) {
+        _uiState.update { it.copy(sortOrder = order) }
+    }
+
+    fun toggleWatchBooking(bookingNumber: String, note: String = "") {
+        val clean = bookingNumber.trim()
+        if (clean.isEmpty()) return
+
+        val existing = _uiState.value.watchlist
+        val updated = if (existing.any { it.bookingNumber == clean }) {
+            existing.filterNot { it.bookingNumber == clean }
+        } else {
+            listOf(WatchlistEntry(bookingNumber = clean, note = note.trim())) + existing
+        }
+        watchlistStore.save(updated)
+        _uiState.update { it.copy(watchlist = updated) }
+    }
+
+    fun addOrUpdateWatchBooking(bookingNumber: String, note: String) {
+        val clean = bookingNumber.trim()
+        if (clean.isEmpty()) return
+        val existing = _uiState.value.watchlist.filterNot { it.bookingNumber == clean }
+        val updated = listOf(WatchlistEntry(bookingNumber = clean, note = note.trim())) + existing
+        watchlistStore.save(updated)
+        _uiState.update { it.copy(watchlist = updated) }
+    }
+
+    fun removeWatchBooking(bookingNumber: String) {
+        val updated = _uiState.value.watchlist.filterNot { it.bookingNumber == bookingNumber.trim() }
+        watchlistStore.save(updated)
+        _uiState.update { it.copy(watchlist = updated) }
+    }
+
+    fun toggleAutoRefresh(enabled: Boolean) {
+        updatePreferences { it.copy(autoRefreshEnabled = enabled) }
+        if (enabled) {
+            startAutoRefreshLoop()
+        } else {
+            autoRefreshJob?.cancel()
+            autoRefreshJob = null
+            _uiState.update { it.copy(nextAutoRefreshInSec = null) }
+        }
+    }
+
+    fun toggleKeepScreenAwake(enabled: Boolean) {
+        updatePreferences { it.copy(keepScreenAwake = enabled) }
+    }
+
+    fun setThemePreference(preference: ThemePreference) {
+        updatePreferences { it.copy(themePreference = preference) }
+    }
+
+    fun cycleThemePreference() {
+        val next = when (_uiState.value.preferences.themePreference) {
+            ThemePreference.SYSTEM -> ThemePreference.NIGHT_SHIFT
+            ThemePreference.NIGHT_SHIFT -> ThemePreference.DAYLIGHT
+            ThemePreference.DAYLIGHT -> ThemePreference.SYSTEM
+        }
+        setThemePreference(next)
+    }
+
+    fun setNotifyWatchlistChanges(enabled: Boolean) {
+        updatePreferences { it.copy(notifyWatchlistChanges = enabled) }
+    }
+
+    fun setNotifyImminentReleases(enabled: Boolean) {
+        updatePreferences { it.copy(notifyImminentReleases = enabled) }
+    }
+
+    fun setNotifyQueueCleared(enabled: Boolean) {
+        updatePreferences { it.copy(notifyQueueCleared = enabled) }
+    }
+
+    fun toggleBackgroundWatch(enabled: Boolean) {
+        updatePreferences { it.copy(backgroundWatchEnabled = enabled) }
+        BackgroundMonitorWorker.schedule(getApplication(), enabled)
+    }
+
+    fun canPostNotifications(): Boolean = notifier.canPostNotifications()
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun buildShiftReportText(): String? {
+        val snap = _uiState.value.snapshot ?: return null
+        return ShiftReportFormatter.formatShiftHandoffReport(snap, _uiState.value.watchlist)
+    }
+
+    private fun updatePreferences(transform: (AppPreferences) -> AppPreferences) {
+        val updated = transform(_uiState.value.preferences)
+        preferencesStore.save(updated)
+        _uiState.update { it.copy(preferences = updated) }
+    }
+
+    private fun startAutoRefreshLoop() {
+        autoRefreshJob?.cancel()
+        autoRefreshJob = viewModelScope.launch {
+            while (true) {
+                for (sec in AUTO_REFRESH_INTERVAL_SECONDS downTo 1) {
+                    _uiState.update { it.copy(nextAutoRefreshInSec = sec) }
+                    delay(1_000L)
+                }
+                _uiState.update { it.copy(nextAutoRefreshInSec = 0) }
+                refreshQueue()
+            }
+        }
+    }
+
+    private fun buildFriendlyError(error: Throwable): String {
+        val detail = error.localizedMessage?.take(140) ?: error.javaClass.simpleName
+        return "Could not reach Cook County discharge board ($detail). Showing last saved data if available."
+    }
+}

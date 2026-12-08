@@ -1,0 +1,324 @@
+package org.chicago.cookjailrelease.data
+
+import android.content.Context
+import org.chicago.cookjailrelease.model.AppPreferences
+import org.chicago.cookjailrelease.model.DetaineeRecord
+import org.chicago.cookjailrelease.model.DischargeCategory
+import org.chicago.cookjailrelease.model.ObservationRecord
+import org.chicago.cookjailrelease.model.QueueSnapshot
+import org.chicago.cookjailrelease.model.QueueStatistics
+import org.chicago.cookjailrelease.model.ThemePreference
+import org.chicago.cookjailrelease.model.WatchlistEntry
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.charset.StandardCharsets
+
+private object AtomicJsonFile {
+    fun readObject(file: File): JSONObject? {
+        if (!file.exists()) return null
+        return try {
+            val content = file.readText(StandardCharsets.UTF_8)
+            if (content.isBlank()) null else JSONObject(content)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun writeObject(file: File, json: JSONObject) {
+        val parent = file.parentFile
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs()
+        }
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(json.toString(), StandardCharsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            file.writeText(json.toString(), StandardCharsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}
+
+class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
+    constructor(context: Context) : this(context.filesDir)
+
+    private val observationsFile: File get() = File(baseDir, "observations.json")
+    private val snapshotFile: File get() = File(baseDir, "last_snapshot.json")
+
+    @Synchronized
+    override fun loadObservations(): Map<String, ObservationRecord> {
+        val root = AtomicJsonFile.readObject(observationsFile) ?: return emptyMap()
+        val result = LinkedHashMap<String, ObservationRecord>(root.length())
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val booking = keys.next()
+            val obj = root.optJSONObject(booking) ?: continue
+            val category = runCatching {
+                DischargeCategory.valueOf(obj.optString("lastCategory", DischargeCategory.ACTIVE_PROCESSING.name))
+            }.getOrDefault(DischargeCategory.ACTIVE_PROCESSING)
+
+            result[booking] = ObservationRecord(
+                bookingNumber = booking,
+                firstSeenMs = obj.optLong("firstSeenMs", 0L),
+                firstImminentMs = if (obj.isNull("firstImminentMs")) null else obj.optLong("firstImminentMs"),
+                dischargedAtMs = if (obj.isNull("dischargedAtMs")) null else obj.optLong("dischargedAtMs"),
+                lastSeenMs = obj.optLong("lastSeenMs", obj.optLong("firstSeenMs", 0L)),
+                lastStatus = obj.optString("lastStatus", ""),
+                lastCategory = category,
+                lastProgressPercent = obj.optInt("lastProgressPercent", 0)
+            )
+        }
+        return result
+    }
+
+    @Synchronized
+    override fun saveObservations(records: Map<String, ObservationRecord>) {
+        val root = JSONObject()
+        for ((booking, rec) in records) {
+            val obj = JSONObject().apply {
+                put("firstSeenMs", rec.firstSeenMs)
+                put("firstImminentMs", rec.firstImminentMs ?: JSONObject.NULL)
+                put("dischargedAtMs", rec.dischargedAtMs ?: JSONObject.NULL)
+                put("lastSeenMs", rec.lastSeenMs)
+                put("lastStatus", rec.lastStatus)
+                put("lastCategory", rec.lastCategory.name)
+                put("lastProgressPercent", rec.lastProgressPercent)
+            }
+            root.put(booking, obj)
+        }
+        AtomicJsonFile.writeObject(observationsFile, root)
+    }
+
+    @Synchronized
+    override fun loadCachedSnapshot(): QueueSnapshot? {
+        val root = AtomicJsonFile.readObject(snapshotFile) ?: return null
+        return try {
+            val recordsArr = root.getJSONArray("records")
+            val records = ArrayList<DetaineeRecord>(recordsArr.length())
+            for (i in 0 until recordsArr.length()) {
+                val r = recordsArr.getJSONObject(i)
+                records.add(
+                    DetaineeRecord(
+                        bookingNumber = r.getString("bookingNumber"),
+                        progressPercent = r.optInt("progressPercent", 0),
+                        dischargeStatus = r.optString("dischargeStatus", ""),
+                        rawDischargedFlag = r.optString("rawDischargedFlag", "NO"),
+                        category = runCatching {
+                            DischargeCategory.valueOf(r.getString("category"))
+                        }.getOrDefault(DischargeCategory.ACTIVE_PROCESSING),
+                        boardPage = r.optInt("boardPage", 1),
+                        boardRowOnPage = r.optInt("boardRowOnPage", i + 1),
+                        priorityRank = if (r.isNull("priorityRank")) null else r.optInt("priorityRank"),
+                        estimatedMinutesRemaining = r.optInt("estMin", 0)..r.optInt("estMax", 0),
+                        intakeDateIso = if (r.isNull("intakeDateIso")) null else r.optString("intakeDateIso"),
+                        intakeAgeDays = if (r.isNull("intakeAgeDays")) null else r.optInt("intakeAgeDays")
+                    )
+                )
+            }
+            val s = root.getJSONObject("statistics")
+            val stats = QueueStatistics(
+                totalBoardCount = s.optInt("totalBoardCount", records.size),
+                imminentCount = s.optInt("imminentCount", 0),
+                activeProcessingCount = s.optInt("activeProcessingCount", 0),
+                totalActivelyReleasingCount = s.optInt("totalActivelyReleasingCount", 0),
+                noGoHoldCount = s.optInt("noGoHoldCount", 0),
+                dischargedOnBoardCount = s.optInt("dischargedOnBoardCount", 0),
+                meanEstimatedWaitMin = s.optDouble("meanEstimatedWaitMin", 0.0),
+                medianEstimatedWaitMin = s.optDouble("medianEstimatedWaitMin", 0.0),
+                iqrWaitMin = s.optInt("iqrLow", 0) to s.optInt("iqrHigh", 0),
+                stdDevEstimatedWaitMin = s.optDouble("stdDevEstimatedWaitMin", 0.0),
+                observedCompletedCount = s.optInt("observedCompletedCount", 0),
+                observedMeanDurationMin = if (s.isNull("observedMeanDurationMin")) null else s.optDouble("observedMeanDurationMin"),
+                observedMedianDurationMin = if (s.isNull("observedMedianDurationMin")) null else s.optDouble("observedMedianDurationMin"),
+                observedMinDurationMin = if (s.isNull("observedMinDurationMin")) null else s.optInt("observedMinDurationMin"),
+                observedMaxDurationMin = if (s.isNull("observedMaxDurationMin")) null else s.optInt("observedMaxDurationMin"),
+                observedCi95HalfWidthMin = if (s.isNull("observedCi95HalfWidthMin")) null else s.optDouble("observedCi95HalfWidthMin"),
+                observedImminentToExitCount = s.optInt("observedImminentToExitCount", 0),
+                observedImminentToExitMeanMin = if (s.isNull("observedImminentToExitMeanMin")) null else s.optDouble("observedImminentToExitMeanMin"),
+                releasesLastHour = s.optInt("releasesLastHour", 0),
+                releasesLast3Hours = s.optInt("releasesLast3Hours", 0),
+                estimatedClearanceHours = if (s.isNull("estimatedClearanceHours")) null else s.optDouble("estimatedClearanceHours"),
+                noGoHoldRatePercent = s.optInt("noGoHoldRatePercent", 0),
+                sameDayCount = s.optInt("sameDayCount", 0),
+                sameDayPercent = s.optInt("sameDayPercent", 0),
+                recent1To7DaysCount = s.optInt("recent1To7DaysCount", 0),
+                longTermOver7DaysCount = s.optInt("longTermOver7DaysCount", 0),
+                unknownIntakeDateCount = s.optInt("unknownIntakeDateCount", 0),
+                activeStageBreakdown = jsonToIntMap(s.optJSONObject("activeStageBreakdown")),
+                allStageBreakdown = jsonToIntMap(s.optJSONObject("allStageBreakdown"))
+            )
+            QueueSnapshot(
+                records = records,
+                statistics = stats,
+                officialBoardTimestamp = if (root.isNull("officialBoardTimestamp")) null else root.optString("officialBoardTimestamp"),
+                fetchedAtMs = root.optLong("fetchedAtMs", 0L),
+                totalPagesFetched = root.optInt("totalPagesFetched", 1),
+                syncDurationMs = root.optLong("syncDurationMs", 0L),
+                isFromOfflineCache = true
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Synchronized
+    override fun saveCachedSnapshot(snapshot: QueueSnapshot) {
+        val recordsArr = JSONArray()
+        for (rec in snapshot.records) {
+            recordsArr.put(
+                JSONObject().apply {
+                    put("bookingNumber", rec.bookingNumber)
+                    put("progressPercent", rec.progressPercent)
+                    put("dischargeStatus", rec.dischargeStatus)
+                    put("rawDischargedFlag", rec.rawDischargedFlag)
+                    put("category", rec.category.name)
+                    put("boardPage", rec.boardPage)
+                    put("boardRowOnPage", rec.boardRowOnPage)
+                    put("priorityRank", rec.priorityRank ?: JSONObject.NULL)
+                    put("estMin", rec.estimatedMinutesRemaining.first)
+                    put("estMax", rec.estimatedMinutesRemaining.last)
+                    put("intakeDateIso", rec.intakeDateIso ?: JSONObject.NULL)
+                    put("intakeAgeDays", rec.intakeAgeDays ?: JSONObject.NULL)
+                }
+            )
+        }
+        val st = snapshot.statistics
+        val statsObj = JSONObject().apply {
+            put("totalBoardCount", st.totalBoardCount)
+            put("imminentCount", st.imminentCount)
+            put("activeProcessingCount", st.activeProcessingCount)
+            put("totalActivelyReleasingCount", st.totalActivelyReleasingCount)
+            put("noGoHoldCount", st.noGoHoldCount)
+            put("dischargedOnBoardCount", st.dischargedOnBoardCount)
+            put("meanEstimatedWaitMin", st.meanEstimatedWaitMin)
+            put("medianEstimatedWaitMin", st.medianEstimatedWaitMin)
+            put("iqrLow", st.iqrWaitMin.first)
+            put("iqrHigh", st.iqrWaitMin.second)
+            put("stdDevEstimatedWaitMin", st.stdDevEstimatedWaitMin)
+            put("observedCompletedCount", st.observedCompletedCount)
+            put("observedMeanDurationMin", st.observedMeanDurationMin ?: JSONObject.NULL)
+            put("observedMedianDurationMin", st.observedMedianDurationMin ?: JSONObject.NULL)
+            put("observedMinDurationMin", st.observedMinDurationMin ?: JSONObject.NULL)
+            put("observedMaxDurationMin", st.observedMaxDurationMin ?: JSONObject.NULL)
+            put("observedCi95HalfWidthMin", st.observedCi95HalfWidthMin ?: JSONObject.NULL)
+            put("observedImminentToExitCount", st.observedImminentToExitCount)
+            put("observedImminentToExitMeanMin", st.observedImminentToExitMeanMin ?: JSONObject.NULL)
+            put("releasesLastHour", st.releasesLastHour)
+            put("releasesLast3Hours", st.releasesLast3Hours)
+            put("estimatedClearanceHours", st.estimatedClearanceHours ?: JSONObject.NULL)
+            put("noGoHoldRatePercent", st.noGoHoldRatePercent)
+            put("sameDayCount", st.sameDayCount)
+            put("sameDayPercent", st.sameDayPercent)
+            put("recent1To7DaysCount", st.recent1To7DaysCount)
+            put("longTermOver7DaysCount", st.longTermOver7DaysCount)
+            put("unknownIntakeDateCount", st.unknownIntakeDateCount)
+            put("activeStageBreakdown", intMapToJson(st.activeStageBreakdown))
+            put("allStageBreakdown", intMapToJson(st.allStageBreakdown))
+        }
+        val root = JSONObject().apply {
+            put("records", recordsArr)
+            put("statistics", statsObj)
+            put("officialBoardTimestamp", snapshot.officialBoardTimestamp ?: JSONObject.NULL)
+            put("fetchedAtMs", snapshot.fetchedAtMs)
+            put("totalPagesFetched", snapshot.totalPagesFetched)
+            put("syncDurationMs", snapshot.syncDurationMs)
+        }
+        AtomicJsonFile.writeObject(snapshotFile, root)
+    }
+
+    private fun intMapToJson(map: Map<String, Int>): JSONObject {
+        val obj = JSONObject()
+        for ((k, v) in map) obj.put(k, v)
+        return obj
+    }
+
+    private fun jsonToIntMap(obj: JSONObject?): Map<String, Int> {
+        if (obj == null) return emptyMap()
+        val result = LinkedHashMap<String, Int>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            result[k] = obj.optInt(k, 0)
+        }
+        return result
+    }
+}
+
+class WatchlistStore(private val baseDir: File) {
+    constructor(context: Context) : this(context.filesDir)
+
+    private val file: File get() = File(baseDir, "watchlist.json")
+
+    @Synchronized
+    fun load(): List<WatchlistEntry> {
+        val root = AtomicJsonFile.readObject(file) ?: return emptyList()
+        val arr = root.optJSONArray("entries") ?: return emptyList()
+        val list = ArrayList<WatchlistEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val b = o.optString("bookingNumber", "").trim()
+            if (b.isNotEmpty()) {
+                list.add(
+                    WatchlistEntry(
+                        bookingNumber = b,
+                        note = o.optString("note", ""),
+                        addedAtMs = o.optLong("addedAtMs", 0L)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun save(entries: List<WatchlistEntry>) {
+        val arr = JSONArray()
+        for (entry in entries) {
+            arr.put(
+                JSONObject().apply {
+                    put("bookingNumber", entry.bookingNumber)
+                    put("note", entry.note)
+                    put("addedAtMs", entry.addedAtMs)
+                }
+            )
+        }
+        AtomicJsonFile.writeObject(file, JSONObject().put("entries", arr))
+    }
+}
+
+class PreferencesStore(private val baseDir: File) {
+    constructor(context: Context) : this(context.filesDir)
+
+    private val file: File get() = File(baseDir, "preferences.json")
+
+    @Synchronized
+    fun load(): AppPreferences {
+        val obj = AtomicJsonFile.readObject(file) ?: return AppPreferences()
+        val theme = runCatching {
+            ThemePreference.valueOf(obj.optString("themePreference", ThemePreference.SYSTEM.name))
+        }.getOrDefault(ThemePreference.SYSTEM)
+        return AppPreferences(
+            autoRefreshEnabled = obj.optBoolean("autoRefreshEnabled", false),
+            keepScreenAwake = obj.optBoolean("keepScreenAwake", false),
+            themePreference = theme,
+            notifyWatchlistChanges = obj.optBoolean("notifyWatchlistChanges", true),
+            notifyImminentReleases = obj.optBoolean("notifyImminentReleases", false),
+            notifyQueueCleared = obj.optBoolean("notifyQueueCleared", false),
+            backgroundWatchEnabled = obj.optBoolean("backgroundWatchEnabled", false)
+        )
+    }
+
+    @Synchronized
+    fun save(prefs: AppPreferences) {
+        val obj = JSONObject().apply {
+            put("autoRefreshEnabled", prefs.autoRefreshEnabled)
+            put("keepScreenAwake", prefs.keepScreenAwake)
+            put("themePreference", prefs.themePreference.name)
+            put("notifyWatchlistChanges", prefs.notifyWatchlistChanges)
+            put("notifyImminentReleases", prefs.notifyImminentReleases)
+            put("notifyQueueCleared", prefs.notifyQueueCleared)
+            put("backgroundWatchEnabled", prefs.backgroundWatchEnabled)
+        }
+        AtomicJsonFile.writeObject(file, obj)
+    }
+}
