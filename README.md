@@ -4,25 +4,26 @@ An independent, privacy-first **Android & iPhone (iOS)** application built for C
 
 > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. All live status data is read directly from the public [Cook County Sheriff's Office Detainee Discharge Tracker](https://iic.ccsheriff.org/DetaineeDischarge).
 
-## Download & Install on Android (APK)
+## Download & Install on Android (Signed APK)
 
-Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required):
+Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required). The APK is **cryptographically signed** with our release key (`SHA-256: 5afc22f3...a9`), so it installs directly on your phone and updates smoothly over older versions.
 
-1. **Download the signed APK** on your Android phone:
+1. **Download the signed `v1.1.0` APK** on your Android phone:
    - **Direct Download (`v1.1.0`, 1.84 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0.apk
-   - **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
+   - **Latest Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
 2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.1.0.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
 3. **Allow installation from your browser / Files app** (first time only):
    - If Android shows *"For your security, your phone currently isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** ON → tap **Back**.
-4. **Confirm install:**
-   - Tap **Install**.
-   - If Google Play Protect shows *"Unrecognized app"* or *"Blocked by Play Protect"* (expected for direct APK installs signed with a community key prior to Play Store listing), tap **More details** → **Install anyway**.
+4. **Confirm install (or update):**
+   - Tap **Install** (or **Update** if you already installed `v1.0.0` — your saved watchlist, shift settings, and history stay intact).
+   - If Google Play Protect shows *"Unrecognized app"* or *"Blocked by Play Protect"* (normal for direct APK installs before Google Play Store listing), tap **More details** → **Install anyway**.
 5. **Open `Cook Release Monitor`:**
-   - On launch, the app automatically syncs the live Cook County discharge board.
-   - *(Optional)* To get local notifications for pinned booking numbers or shift alerts on Android 13+, open the **Shift & Info** tab and tap **Enable Android Notifications**.
+   - On launch, the app automatically syncs the live Cook County discharge board via `https://iic.ccsheriff.org/DetaineeDischarge`.
+   - *(Optional)* To receive local alerts for pinned booking numbers, imminent releases, or break timer return warnings on Android 13+, open the **Shift & Info** tab and tap **Enable Android Notifications**.
 
 ### Verify APK Integrity (Optional)
 - **Package ID:** `org.chicago.cookjailrelease`
+- **Signing Status:** Signed release APK (RSA-2048 upload key)
 - **APK SHA-256 (`v1.1.0`):** `e0c97917e5657ae758e387888ee5ba477bdb0565bd6c3892af1a34074149d766`
 - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
 
@@ -30,14 +31,14 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
 
 Works on any iPhone or iPad running **iOS 16.0 or newer**.
 
-- **Direct `.ipa` Download (`v1.1.0`, unsigned arm64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0-unsigned.ipa
-- **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
+- **Direct `.ipa` Download (`v1.1.0`, ~688 KB, unsigned `arm64`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0-unsigned.ipa
+- **Latest Releases Page (includes live `.ipa` SHA-256):** https://github.com/oyesanyf/CookJailRelease/releases/latest
 
-> **Important Note for iPhone:** Unlike Android `.apk` files, Apple does not let iPhones install a `.ipa` directly from Safari — the `.ipa` must be signed with your free Apple ID using a computer (Windows **or** Mac) until it is published on the Apple App Store / TestFlight.
+> **Signing Note for iPhone:** Unlike Android `.apk` files, iOS does not allow self-signed apps or tapping a `.ipa` link directly in Safari. Until the app is published on Apple **TestFlight / App Store** (which requires an Apple Developer Program account), install the `.ipa` for free using your own Apple ID via a Windows PC or Mac below.
 
 ### Option 1 (Easiest — Works on Windows or Mac): Install the `.ipa` with Sideloadly (Free)
 
-1. **Download the `.ipa` file** onto your Windows PC or Mac:
+1. **Download the `v1.1.0` `.ipa` file** onto your Windows PC or Mac:
    - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0-unsigned.ipa
 2. **Install [Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) — or [AltStore](https://altstore.io/) if you prefer automatic Wi-Fi refresh.
    - *(On Windows, install iTunes & iCloud from Apple's non-Microsoft-Store installer links listed on the Sideloadly page if you haven't already.)*
@@ -45,12 +46,13 @@ Works on any iPhone or iPad running **iOS 16.0 or newer**.
 4. **Open Sideloadly:**
    - Drag and drop `CookCountyReleaseMonitor-v1.1.0-unsigned.ipa` into the **IPA** box.
    - Enter your free **Apple ID** email and click **Start** (enter your Apple ID password / 2FA code when asked — Sideloadly signs the app locally with Apple's servers for your phone).
+   - *(Updating from `v1.0.0`? Use the same Apple ID — Sideloadly updates the app in place and preserves your saved watchlist and history.)*
 5. **Trust the app on your iPhone (first time only):**
    - If prompted for **Developer Mode** (iOS 16+), go to **Settings → Privacy & Security → Developer Mode** → toggle **ON** and restart your iPhone.
    - Go to **Settings → General → VPN & Device Management** → tap your Apple ID under *Developer App* → tap **Trust**.
 6. **Open `Cook Release` on your iPhone:**
-   - The app automatically syncs the live Cook County discharge board.
-   - *(Optional)* To receive local iPhone alerts for pinned booking numbers or shift changes, open the **Shift & Info** tab and tap **Enable iPhone Notifications**.
+   - The app automatically syncs the live Cook County discharge board via `https://iic.ccsheriff.org/DetaineeDischarge`.
+   - *(Optional)* To receive local iPhone alerts for pinned booking numbers, imminent releases, or break timer return warnings, open the **Shift & Info** tab and tap **Enable iPhone Notifications**.
 
 > **7-Day Free Apple ID Refresh:** Free personal Apple ID signatures expire every 7 days. Re-run Sideloadly (or let AltStore / Sideloadly auto-refresh over Wi-Fi) to renew — your watchlist and shift history stay saved.
 
@@ -98,7 +100,7 @@ Requires Android Studio (2026.2+ / bundled JDK 25) or JDK 17–25 and Android SD
 # Run deterministic unit & MockWebServer integration tests
 .\gradlew.bat testDebugUnitTest
 
-# Run opt-in live integration smoke test against detaineedischargeex.ccsheriff.org
+# Run opt-in live integration smoke test against https://iic.ccsheriff.org/DetaineeDischarge
 .\gradlew.bat testDebugUnitTest -DrunLiveCcsoTest=true
 
 # Run Android Lint, build Debug APK and Play Store Release AAB
