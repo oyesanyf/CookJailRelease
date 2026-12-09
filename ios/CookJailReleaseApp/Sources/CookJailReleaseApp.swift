@@ -6,6 +6,7 @@ import CookJailReleaseCore
 struct CookJailReleaseApp: App {
     @StateObject private var viewModel = DischargeViewModel()
     @State private var selectedTab = 0
+    @State private var showOfficialPortalSheet = false
 
     var body: some Scene {
         WindowGroup {
@@ -13,7 +14,8 @@ struct CookJailReleaseApp: App {
                 TabView(selection: $selectedTab) {
                     QueueView(
                         viewModel: viewModel,
-                        onOpenStatistics: { selectedTab = 1 }
+                        onOpenStatistics: { selectedTab = 1 },
+                        onOpenOfficialPortal: { showOfficialPortalSheet = true }
                     )
                     .tabItem {
                         Label("Queue", systemImage: "list.bullet.rectangle.portrait")
@@ -22,15 +24,37 @@ struct CookJailReleaseApp: App {
 
                     StatisticsView(viewModel: viewModel)
                         .tabItem {
-                            Label("Statistics", systemImage: "chart.bar.fill")
+                            Label("Stats", systemImage: "chart.bar.fill")
                         }
                         .tag(1)
 
-                    ShiftAndInfoView(viewModel: viewModel)
-                        .tabItem {
-                            Label("Shift & Info", systemImage: "slider.horizontal.3")
-                        }
-                        .tag(2)
+                    ShiftMeshView(
+                        viewModel: viewModel,
+                        onSwitchToQueue: { selectedTab = 0 }
+                    )
+                    .tabItem {
+                        Label(
+                            "Nearby",
+                            systemImage: viewModel.meshState.transportState == .active
+                                ? "dot.radiowaves.left.and.right"
+                                : "antenna.radiowaves.left.and.right"
+                        )
+                    }
+                    .badge(
+                        viewModel.meshState.transportState == .active
+                            ? viewModel.meshState.peers.count
+                            : 0
+                    )
+                    .tag(2)
+
+                    ShiftAndInfoView(
+                        viewModel: viewModel,
+                        onOpenOfficialPortal: { showOfficialPortalSheet = true }
+                    )
+                    .tabItem {
+                        Label("Shift", systemImage: "slider.horizontal.3")
+                    }
+                    .tag(3)
                 }
                 .navigationTitle("Cook Release Monitor")
                 .navigationBarTitleDisplayMode(.inline)
@@ -77,6 +101,12 @@ struct CookJailReleaseApp: App {
             }
             .onChange(of: viewModel.preferences.keepScreenAwake) { keepAwake in
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
+            }
+            .fullScreenCover(isPresented: $showOfficialPortalSheet) {
+                OfficialPortalWebSheet(
+                    urlString: DischargeRepository.officialPortalUrl,
+                    title: "Official Discharge Portal"
+                )
             }
         }
     }

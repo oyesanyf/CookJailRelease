@@ -15,13 +15,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.chicago.cookjailrelease.data.DischargeRepository
+import org.chicago.cookjailrelease.mesh.BleMeshService
+import org.chicago.cookjailrelease.mesh.MeshTransportState
 import org.chicago.cookjailrelease.model.ThemePreference
 import org.chicago.cookjailrelease.ui.theme.CookJailReleaseTheme
 
@@ -78,11 +84,20 @@ fun CookReleaseMonitorRoot(
     val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var notificationsGranted by remember { mutableStateOf(viewModel.canPostNotifications()) }
+    var portalViewerUrl by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationsGranted = granted || viewModel.canPostNotifications()
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results.values.all { it } || viewModel.hasMeshPermissions()) {
+            viewModel.setMeshEnabled(true)
+        }
     }
 
     DisposableEffect(state.preferences.keepScreenAwake) {
@@ -94,6 +109,10 @@ fun CookReleaseMonitorRoot(
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }
+    }
+
+    fun openOfficialPortalInApp(url: String) {
+        portalViewerUrl = url
     }
 
     fun shareShiftReport() {
@@ -166,6 +185,7 @@ fun CookReleaseMonitorRoot(
                     )
                 },
                 bottomBar = {
+                    val meshActive = state.mesh.transportState == MeshTransportState.ACTIVE
                     NavigationBar {
                         NavigationBarItem(
                             selected = selectedTab == 0,
@@ -176,14 +196,33 @@ fun CookReleaseMonitorRoot(
                         NavigationBarItem(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            icon = { Icon(Icons.Filled.BarChart, contentDescription = "Statistics") },
-                            label = { Text("Statistics") }
+                            icon = { Icon(Icons.Filled.BarChart, contentDescription = "Stats") },
+                            label = { Text("Stats") }
                         )
                         NavigationBarItem(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (meshActive && state.mesh.peers.isNotEmpty()) {
+                                            Badge { Text("${state.mesh.peers.size}") }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (meshActive) Icons.Filled.BluetoothConnected else Icons.Filled.Bluetooth,
+                                        contentDescription = "Nearby Chat"
+                                    )
+                                }
+                            },
+                            label = { Text("Nearby") }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
                             icon = { Icon(Icons.Filled.Tune, contentDescription = "Shift & Info") },
-                            label = { Text("Shift & Info") }
+                            label = { Text("Shift") }
                         )
                     }
                 }
@@ -205,7 +244,7 @@ fun CookReleaseMonitorRoot(
                             viewModel.startVolunteerBreak(mins)
                         },
                         onEndBreak = viewModel::endVolunteerBreak,
-                        onOpenOfficialPortal = { openExternalUrl(DischargeRepository.OFFICIAL_PORTAL_URL) },
+                        onOpenOfficialPortal = { openOfficialPortalInApp(DischargeRepository.OFFICIAL_PORTAL_URL) },
                         onOpenInmateLocator = { openExternalUrl(DischargeRepository.OFFICIAL_LOCATOR_URL) },
                         modifier = contentModifier
                     )
@@ -219,6 +258,27 @@ fun CookReleaseMonitorRoot(
                         },
                         onEndBreak = viewModel::endVolunteerBreak,
                         onShareShiftReport = { shareShiftReport() },
+                        modifier = contentModifier
+                    )
+                    2 -> ShiftMeshScreen(
+                        mesh = state.mesh,
+                        hasLiveBoardToShare = state.snapshot != null && !state.snapshot!!.isFromOfflineCache,
+                        onToggleMesh = { enable ->
+                            if (enable && !viewModel.hasMeshPermissions()) {
+                                bluetoothPermissionLauncher.launch(BleMeshService.requiredPermissions())
+                            } else {
+                                viewModel.setMeshEnabled(enable)
+                            }
+                        },
+                        onSendBeacon = viewModel::sendMeshBeacon,
+                        onSendMessage = viewModel::sendMeshMessage,
+                        onShareBoardOverMesh = viewModel::shareCurrentBoardToMesh,
+                        onApplyRelayedBoard = {
+                            viewModel.applyLatestRelayedBoard()
+                            selectedTab = 0
+                        },
+                        onToggleMutePeer = viewModel::toggleMuteMeshPeer,
+                        onClearHistory = viewModel::clearMeshHistory,
                         modifier = contentModifier
                     )
                     else -> ShiftAndInfoScreen(
@@ -238,10 +298,25 @@ fun CookReleaseMonitorRoot(
                         onToggleBackgroundWatch = viewModel::toggleBackgroundWatch,
                         onAddWatchlist = viewModel::addOrUpdateWatchBooking,
                         onRemoveWatchlist = viewModel::removeWatchBooking,
-                        onOpenUrl = ::openExternalUrl,
+                        onOpenUrl = { url ->
+                            if (url == DischargeRepository.OFFICIAL_PORTAL_URL) {
+                                openOfficialPortalInApp(url)
+                            } else {
+                                openExternalUrl(url)
+                            }
+                        },
                         modifier = contentModifier
                     )
                 }
+            }
+
+            portalViewerUrl?.let { targetUrl ->
+                OfficialPortalDialog(
+                    url = targetUrl,
+                    title = "Official CCSO Discharge Portal",
+                    onDismiss = { portalViewerUrl = null },
+                    onOpenInExternalBrowser = ::openExternalUrl
+                )
             }
         }
     }

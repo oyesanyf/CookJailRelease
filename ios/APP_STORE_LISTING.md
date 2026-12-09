@@ -4,8 +4,8 @@
 
 This repository contains the complete native **Swift + SwiftUI** iPhone application under `ios/`:
 
-- `ios/CookJailReleaseCore/` — Zero-dependency Swift Package (`Package.swift`) with the CCSO 4-column HTML parser, concurrent `URLSession` XHR scraper, longitudinal analytics engine, on-device persistence stores, shift report formatter, and full `XCTest` suite.
-- `ios/CookJailReleaseApp/` — Native SwiftUI iPhone & iPad interface (`Queue`, `Statistics` with Apple `Charts`, and `Shift & Info`), local `UNUserNotificationCenter` shift alerts, Night Shift & Daylight palettes, `Info.plist`, and `1024x1024` App Store icon.
+- `ios/CookJailReleaseCore/` — Zero-dependency Swift Package (`Package.swift`) with the CCSO 4-column HTML parser, concurrent `URLSession` XHR scraper, longitudinal analytics engine, clean-room Bitchat v2 BLE packet codec, on-device persistence stores, shift report formatter, and full `XCTest` suite.
+- `ios/CookJailReleaseApp/` — Native SwiftUI iPhone & iPad interface (`Queue`, `Stats` with Apple `Charts`, `Nearby` optional Bluetooth shift chat, and `Shift`), full-height in-app Official Portal `WKWebView` viewer, local `UNUserNotificationCenter` shift alerts, Night Shift & Daylight palettes, `Info.plist`, and `1024x1024` App Store icon.
 - `ios/project.yml` — Declarative [XcodeGen](https://github.com/yonaskolb/XcodeGen) specification that generates `CookJailRelease.xcodeproj`.
 
 ### Run Unit & Integration Tests (macOS CLI)
@@ -17,9 +17,9 @@ swift test
 
 ### Install Prebuilt `.ipa` on iPhone (Windows or Mac — Free via Sideloadly / AltStore)
 
-A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.1.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
+A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.2.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
 
-1. Download `CookCountyReleaseMonitor-v1.1.0-unsigned.ipa` on your Windows PC or Mac.
+1. Download `CookCountyReleaseMonitor-v1.2.0-unsigned.ipa` on your Windows PC or Mac.
 2. Install [Sideloadly](https://sideloadly.io/) (or [AltStore](https://altstore.io/)).
 3. Plug in your iPhone via USB, unlock it, and tap **Trust This Computer**.
 4. Drop the `.ipa` into Sideloadly, sign in with your free Apple ID, and click **Start**.
@@ -74,7 +74,9 @@ Apple does not allow installing unsigned `.ipa` files directly from a web browse
 > - **Live Multi-Page Release Board:** Syncs every page of the public discharge board concurrently and ranks active discharges (`Being Discharged` first) while clearly separating `NO GO` holds.
 > - **Booking Search & Watchlist:** Search any booking number across all categories and pin a loved one's booking number to receive local iPhone notifications when they appear, advance, or are discharged.
 > - **Live Queue Statistics & Sparkline:** Tracks active queue length over time with an interactive chart, remaining wait estimates (mean, median, IQR, standard deviation), rolling 60-minute and 3-hour release pace, estimated queue clearance time, and empirical 72-hour turnaround observations stored only on your device.
-> - **Built for Overnight Shifts:** Night-Shift dark theme, Keep Screen Awake toggle, 3-minute Shift Mode auto-refresh, offline snapshot fallback, and one-tap Shift Handoff Report sharing to Messages, Signal, or WhatsApp.
+> - **Volunteer Break Window Advisor & Guarded Timer:** Uses live imminent counts, observed release pace, and board quiet duration to highlight genuine discharge pauses and run a guarded break timer that alerts you early if exits resume.
+> - **Optional Nearby Bluetooth Chat (`Nearby` Tab):** Off-by-default peer-to-peer Bluetooth mesh (Bitchat v2 compatible) to coordinate shift coverage and relay public Cook County board counts to nearby phones when cell reception drops — ephemeral per-shift IDs, zero phone numbers, watchlists never transmitted.
+> - **Built for Overnight Shifts:** Night-Shift dark theme, Keep Screen Awake toggle, full-height in-app Official Portal viewer, 3-minute Shift Mode auto-refresh, offline snapshot fallback, and one-tap Shift Handoff Report sharing to Messages, Signal, or WhatsApp.
 > - **100% Private:** Zero accounts, zero analytics, zero third-party SDKs, and zero intermediate servers.
 
 ---

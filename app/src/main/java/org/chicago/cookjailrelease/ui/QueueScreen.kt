@@ -183,7 +183,8 @@ fun QueueScreen(
             item(key = "shift_decision_banner") {
                 ShiftDecisionBanner(
                     snapshot = snapshot,
-                    nextAutoRefreshInSec = state.nextAutoRefreshInSec
+                    nextAutoRefreshInSec = state.nextAutoRefreshInSec,
+                    isFromMeshRelay = state.isSnapshotFromMeshRelay
                 )
             }
 
@@ -436,7 +437,8 @@ fun QueueScreen(
 @Composable
 private fun ShiftDecisionBanner(
     snapshot: QueueSnapshot,
-    nextAutoRefreshInSec: Int?
+    nextAutoRefreshInSec: Int?,
+    isFromMeshRelay: Boolean
 ) {
     val palette = LocalStatusPalette.current
     val st = snapshot.statistics
@@ -503,7 +505,20 @@ private fun ShiftDecisionBanner(
                     color = fgColor,
                     modifier = Modifier.weight(1f)
                 )
-                if (snapshot.isFromOfflineCache) {
+                if (isFromMeshRelay) {
+                    Surface(
+                        color = palette.dischargedBg,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "VIA MESH",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.dischargedFg,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                } else if (snapshot.isFromOfflineCache) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(6.dp)

@@ -1,0 +1,151 @@
+import XCTest
+@testable import CookJailReleaseCore
+
+final class BitchatPacketCodecTests: XCTestCase {
+
+    func testEncodeAndDecodeRoundTripsHeaderTtlTimestampSenderAndPayload() {
+        let senderId = Data([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
+        let original = BitchatPacket(
+            type: BitchatWireSpec.typeMessage,
+            ttl: 4,
+            timestampMs: 1_765_287_060_000,
+            senderId: senderId,
+            payload: Data("[Div5] Covering Division 5 door".utf8)
+        )
+
+        let encoded = BitchatPacketCodec.encode(original, allowCompression: false)
+        XCTAssertEqual(encoded[0], BitchatWireSpec.protocolVersion)
+        XCTAssertEqual(encoded[1], BitchatWireSpec.typeMessage)
+        XCTAssertEqual(encoded[2], 4)
+
+        let decoded = BitchatPacketCodec.decode(encoded)
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.type, original.type)
+        XCTAssertEqual(decoded?.ttl, original.ttl)
+        XCTAssertEqual(decoded?.timestampMs, original.timestampMs)
+        XCTAssertEqual(decoded?.senderId, senderId)
+        XCTAssertEqual(
+            String(data: decoded?.payload ?? Data(), encoding: .utf8),
+            "[Div5] Covering Division 5 door"
+        )
+
+        // Dedup key must stay identical when TTL is decremented across hops
+        let relayed = decoded?.withDecrementedTtl()
+        XCTAssertNotNil(relayed)
+        XCTAssertEqual(relayed?.ttl, 3)
+        XCTAssertEqual(original.dedupKey(), relayed?.dedupKey())
+    }
+
+    func testSplitIntoFramesAndReassembleHandlesLargeCompressedBoardRelayOverMtu() {
+        let senderId = BitchatWireSpec.generateEphemeralSenderId()
+        let repeatedItems = (1...25).map { "item\($0)" }.joined(separator: " ")
+        let bigText = "Cook County Division 5 offline board relay check " + repeatedItems
+        let packet = BitchatPacket(
+            type: BitchatWireSpec.typeMessage,
+            ttl: 4,
+            timestampMs: 1_765_287_123_000,
+            senderId: senderId,
+            payload: Data(bigText.utf8)
+        )
+
+        let frames = BitchatPacketCodec.splitIntoFrames(packet, maxFrameBytes: 90)
+        XCTAssertGreaterThanOrEqual(frames.count, 2)
+        XCTAssertTrue(frames.allSatisfy { $0.count <= 90 })
+
+        let reassembler = MeshFragmentReassembler()
+        var reconstructed: BitchatPacket?
+        for frame in frames {
+            guard let decodedFrame = BitchatPacketCodec.decode(frame) else {
+                XCTFail("Fragment failed to decode")
+                return
+            }
+            reconstructed = reassembler.ingest(decodedFrame)
+        }
+        XCTAssertNotNil(reconstructed)
+        XCTAssertEqual(String(data: reconstructed?.payload ?? Data(), encoding: .utf8), bigText)
+    }
+
+    func testMeshQueueSummaryEncodesStrictlyPublicFieldsAndNeverLeaksWatchlist() {
+        let records = [
+            DetaineeRecord(
+                bookingNumber: "20261209001",
+                progressPercent: 100,
+                dischargeStatus: "Being Discharged",
+                rawDischargedFlag: "NO",
+                category: .imminent,
+                boardPage: 1,
+                boardRowOnPage: 1,
+                priorityRank: 1,
+                estimatedMinutesRemaining: WaitWindow(minMinutes: 5, maxMinutes: 30),
+                intakeDateIso: "2026-12-09",
+                intakeAgeDays: 0
+            ),
+            DetaineeRecord(
+                bookingNumber: "20261209002",
+                progressPercent: 0,
+                dischargeStatus: "Reviewing for Discharge",
+                rawDischargedFlag: "NO",
+                category: .activeProcessing,
+                boardPage: 1,
+                boardRowOnPage: 2,
+                priorityRank: 2,
+                estimatedMinutesRemaining: WaitWindow(minMinutes: 120, maxMinutes: 300),
+                intakeDateIso: "2026-12-09",
+                intakeAgeDays: 0
+            )
+        ]
+
+        let analytics = QueueAnalyticsEngine().recordAndCompute(
+            currentRecords: records,
+            existingObservations: [:],
+            nowMs: 1_765_287_060_000
+        )
+        let snap = QueueSnapshot(
+            records: records,
+            statistics: analytics.statistics,
+            officialBoardTimestamp: "Wednesday, December 9, 2026 9:10 AM",
+            fetchedAtMs: 1_765_287_060_000,
+            totalPagesFetched: 9,
+            syncDurationMs: 700,
+            isFromOfflineCache: false,
+            transitions: []
+        )
+
+        let summary = MeshQueueSummary.fromPublicSnapshot(snap)
+        let wire = summary.toWireMessage()
+        XCTAssertTrue(wire.hasPrefix(MeshQueueSummary.wirePrefix))
+        XCTAssertFalse(wire.localizedCaseInsensitiveContains("watchlist"))
+
+        let decoded = MeshQueueSummary.decodeWireMessage(
+            wire,
+            senderHandle: "Div5-ABCD",
+            hopCount: 2
+        )
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.imminentCount, 1)
+        XCTAssertEqual(decoded?.activeProcessingCount, 1)
+        XCTAssertEqual(decoded?.imminentBookings, ["20261209001"])
+        XCTAssertEqual(decoded?.relayedByHandle, "Div5-ABCD")
+        XCTAssertEqual(decoded?.hopCount, 2)
+
+        let offlineSnap = decoded?.toRelayedQueueSnapshot()
+        XCTAssertEqual(offlineSnap?.isFromOfflineCache, true)
+        XCTAssertEqual(offlineSnap?.statistics.imminentCount, 1)
+        XCTAssertEqual(offlineSnap?.records.first?.bookingNumber, "20261209001")
+    }
+
+    func testDeduplicatorDropsDuplicateKeysAndBoundsMemory() {
+        let dedup = MeshPacketDeduplicator(maxEntries: 3)
+        XCTAssertTrue(dedup.markIfNew("k1"))
+        XCTAssertFalse(dedup.markIfNew("k1"))
+        XCTAssertTrue(dedup.markIfNew("k2"))
+        XCTAssertTrue(dedup.markIfNew("k3"))
+        XCTAssertTrue(dedup.markIfNew("k4")) // Evicts k1
+        XCTAssertTrue(dedup.markIfNew("k1"))
+    }
+
+    func testDecodeRejectsMalformedPacketsSafely() {
+        XCTAssertNil(BitchatPacketCodec.decode(Data(repeating: 0x00, count: 5)))
+        XCTAssertNil(BitchatPacketCodec.decode(Data(repeating: 0xFF, count: 30)))
+    }
+}

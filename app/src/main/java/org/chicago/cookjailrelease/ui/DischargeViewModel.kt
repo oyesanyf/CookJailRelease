@@ -14,6 +14,9 @@ import org.chicago.cookjailrelease.data.DischargeRepository
 import org.chicago.cookjailrelease.data.ObservationFileStore
 import org.chicago.cookjailrelease.data.PreferencesStore
 import org.chicago.cookjailrelease.data.WatchlistStore
+import org.chicago.cookjailrelease.mesh.BleMeshService
+import org.chicago.cookjailrelease.mesh.MeshUiSnapshot
+import org.chicago.cookjailrelease.mesh.VolunteerShiftBeacon
 import org.chicago.cookjailrelease.model.AppPreferences
 import org.chicago.cookjailrelease.model.FilterCategory
 import org.chicago.cookjailrelease.model.QueueSnapshot
@@ -36,7 +39,9 @@ data class DischargeUiState(
     val trackedObservationsCount: Int = 0,
     val activeBreakRemainingSec: Int? = null,
     val activeBreakTotalMin: Int? = null,
-    val breakInterruptedByImminent: Boolean = false
+    val breakInterruptedByImminent: Boolean = false,
+    val mesh: MeshUiSnapshot = MeshUiSnapshot(),
+    val isSnapshotFromMeshRelay: Boolean = false
 )
 
 class DischargeViewModel(application: Application) : AndroidViewModel(application) {
@@ -50,6 +55,7 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
     private val preferencesStore = PreferencesStore(application)
     private val repository = DischargeRepository(persistence = observationStore)
     private val notifier = ShiftAlertNotifier(application)
+    private val meshService = BleMeshService(application)
 
     private val _uiState = MutableStateFlow(
         DischargeUiState(
@@ -69,7 +75,27 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
         if (_uiState.value.preferences.autoRefreshEnabled) {
             startAutoRefreshLoop()
         }
+        viewModelScope.launch {
+            meshService.state.collect { meshSnap ->
+                _uiState.update { cur ->
+                    val relayed = meshSnap.latestRelayedSummary
+                    val shouldAdoptRelay = relayed != null &&
+                        (cur.snapshot == null ||
+                            (cur.snapshot.isFromOfflineCache && relayed.fetchedAtMs > cur.snapshot.fetchedAtMs))
+                    cur.copy(
+                        mesh = meshSnap,
+                        snapshot = if (shouldAdoptRelay) relayed.toRelayedQueueSnapshot() else cur.snapshot,
+                        isSnapshotFromMeshRelay = if (shouldAdoptRelay) true else cur.isSnapshotFromMeshRelay
+                    )
+                }
+            }
+        }
         refreshQueue()
+    }
+
+    override fun onCleared() {
+        meshService.stopMesh()
+        super.onCleared()
     }
 
     fun refreshQueue() {
@@ -101,9 +127,12 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
                         errorMessage = null,
                         trackedObservationsCount = observationStore.loadObservations().size,
                         activeBreakRemainingSec = if (interrupted) null else it.activeBreakRemainingSec,
-                        breakInterruptedByImminent = if (interrupted) true else it.breakInterruptedByImminent
+                        breakInterruptedByImminent = if (interrupted) true else it.breakInterruptedByImminent,
+                        isSnapshotFromMeshRelay = false
                     )
                 }
+                // Automatically relay compact public board summary to nearby offline volunteers if Mesh is active
+                meshService.broadcastPublicBoardSnapshot(freshSnapshot, force = false)
             }.onFailure { error ->
                 val cached = _uiState.value.snapshot ?: repository.getLastCachedSnapshot()
                 _uiState.update {
@@ -253,6 +282,54 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
                 breakInterruptedByImminent = false
             )
         }
+    }
+
+    fun hasMeshPermissions(): Boolean = meshService.hasRequiredPermissions()
+
+    fun setMeshEnabled(enabled: Boolean) {
+        if (enabled) {
+            meshService.startMesh()
+            _uiState.value.snapshot?.let { snap ->
+                if (!snap.isFromOfflineCache) {
+                    meshService.broadcastPublicBoardSnapshot(snap, force = true)
+                }
+            }
+        } else {
+            meshService.stopMesh()
+        }
+    }
+
+    fun sendMeshBeacon(beacon: VolunteerShiftBeacon) {
+        meshService.sendShiftMessage(beacon.wireText)
+    }
+
+    fun sendMeshMessage(text: String) {
+        meshService.sendShiftMessage(text)
+    }
+
+    fun shareCurrentBoardToMesh() {
+        val snap = _uiState.value.snapshot ?: return
+        if (!snap.isFromOfflineCache) {
+            meshService.broadcastPublicBoardSnapshot(snap, force = true)
+        }
+    }
+
+    fun applyLatestRelayedBoard() {
+        val relayed = _uiState.value.mesh.latestRelayedSummary ?: return
+        _uiState.update {
+            it.copy(
+                snapshot = relayed.toRelayedQueueSnapshot(),
+                isSnapshotFromMeshRelay = true
+            )
+        }
+    }
+
+    fun toggleMuteMeshPeer(peerIdHex: String) {
+        meshService.toggleMutePeer(peerIdHex)
+    }
+
+    fun clearMeshHistory() {
+        meshService.clearLocalHistory()
     }
 
     fun buildShiftReportText(): String? {

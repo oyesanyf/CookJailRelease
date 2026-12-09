@@ -3,6 +3,7 @@ import CookJailReleaseCore
 
 struct ShiftAndInfoView: View {
     @ObservedObject var viewModel: DischargeViewModel
+    let onOpenOfficialPortal: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
 
@@ -217,12 +218,16 @@ struct ShiftAndInfoView: View {
                 .font(.headline.bold())
             Text("Cook County Release Monitor is an independent community support tool built for volunteers and families waiting outside 2700 S. California Ave (Division 5). It is NOT affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity.")
                 .font(.caption)
-            Text("All status data is read directly from the public Cook County Sheriff's Office Detainee Discharge Tracker. Zero personal data is collected or transmitted; observation history stays strictly on your iPhone.")
+            Text("All status data is read directly from the public Cook County Sheriff's Office Detainee Discharge Tracker. Zero personal data is collected; watchlists and observation history stay strictly on your iPhone. Optional Nearby Bluetooth Chat (off by default) uses ephemeral shift IDs and never transmits watchlists.")
                 .font(.caption)
                 .foregroundColor(.secondary)
             Divider()
 
-            linkButton("Official CCSO Discharge Portal (iic.ccsheriff.org/DetaineeDischarge)", url: DischargeRepository.officialPortalUrl)
+            Button("Official CCSO Discharge Portal (iic.ccsheriff.org/DetaineeDischarge)") {
+                onOpenOfficialPortal()
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
             linkButton("Cook County Individual in Custody Locator", url: DischargeRepository.officialLocatorUrl)
             linkButton("Cook County Sheriff's Office Privacy Policy", url: DischargeRepository.officialPrivacyUrl)
             linkButton("App Privacy Policy & Source Code", url: DischargeRepository.projectPrivacyPolicyUrl)

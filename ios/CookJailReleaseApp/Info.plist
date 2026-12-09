@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Optional Nearby Shift Chat lets volunteers outside Cook County Jail Division 5 coordinate shift coverage and relay public discharge board updates over local Bluetooth mesh when cell signal drops. Off by default; private watchlists are never transmitted.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

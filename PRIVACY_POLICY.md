@@ -1,11 +1,11 @@
 # Privacy Policy — Cook County Release Monitor
 
-**Effective Date:** December 7, 2026  
-**Application ID:** `org.chicago.cookjailrelease`
+**Effective Date:** December 9, 2026  
+**Application / Bundle ID:** `org.chicago.cookjailrelease`
 
 ## 1. Overview & Independent Community Status
 
-**Cook County Release Monitor** is an independent, community-built Android application designed to help Chicago volunteer groups and family members monitor public detainee discharge progress at the Cook County Department of Corrections (2700 S. California Ave, Division 5).
+**Cook County Release Monitor** is an independent, community-built Android & iOS application designed to help Chicago volunteer groups and family members monitor public detainee discharge progress at the Cook County Department of Corrections (2700 S. California Ave, Division 5).
 
 This application is **not** affiliated with, endorsed by, sponsored by, or operated by the Cook County Sheriff's Office (CCSO) or any other government agency.
 
@@ -39,12 +39,25 @@ When you explicitly tap official source links inside the app, your system web br
 
 Your use of Cook County Sheriff's Office websites is governed by the Cook County Sheriff's Office Privacy Policy.
 
-## 5. Android Permissions
+## 5. Optional Nearby Bluetooth Chat (Local BLE Mesh)
 
-- `INTERNET` & `ACCESS_NETWORK_STATE`: Required solely to fetch the public Cook County discharge board over HTTPS.
-- `POST_NOTIFICATIONS` (optional, Android 13+): Requested only if you opt into local watchlist or volunteer shift alerts.
+The **Nearby** tab includes an optional, **off-by-default** peer-to-peer Bluetooth Low Energy (BLE) shift chat compatible with the public-domain Bitchat v2 BLE mesh protocol:
 
-## 6. Contact
+- **Strictly Opt-In:** Bluetooth scanning, advertising, and permission prompts never run unless you explicitly toggle **Nearby Bluetooth Chat** ON.
+- **Ephemeral Per-Shift Identity:** Each session generates a random ephemeral handle (e.g., `Div5-A3F1`) without advertising your phone name, account, or phone number.
+- **Zero Private Watchlist Transmission:** Your pinned Watchlist booking numbers, personal notes, and searches stay strictly on your phone and are **never** serialized or broadcast over Bluetooth.
+- **Public Local Range & Offline Board Relay:** Messages sent in the Nearby tab and compact public Cook County board count summaries (`[CCRM-SNAP-v1]`) are readable by nearby devices within local Bluetooth range. Messages remain in ephemeral RAM only (capped at 80 messages) and can be cleared instantly with the **Clear** button; individual peers can be muted/blocked locally at any time.
+
+## 6. Device Permissions
+
+- **Network (`INTERNET`, `ACCESS_NETWORK_STATE`):** Required solely to fetch the public Cook County discharge board over HTTPS.
+- **Notifications (`POST_NOTIFICATIONS` on Android 13+, `UNUserNotificationCenter` on iOS — optional):** Requested only if you opt into local watchlist, imminent release, or volunteer break timer alerts.
+- **Bluetooth (optional, only when enabling Nearby Chat):**
+  - Android 12+: `BLUETOOTH_SCAN` (declared with `neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`.
+  - Android 8–11: `ACCESS_FINE_LOCATION` (required by legacy Android OS Bluetooth scanning APIs; GPS location is never read, stored, or transmitted).
+  - iOS 16+: `NSBluetoothAlwaysUsageDescription` (CoreBluetooth local peer-to-peer mesh only).
+
+## 7. Contact
 
 For questions, bug reports, or privacy inquiries regarding this independent open-source community tool, please open an issue at:
 https://github.com/oyesanyf/CookJailRelease/issues

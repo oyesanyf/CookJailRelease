@@ -21,10 +21,13 @@ final class DischargeViewModel: ObservableObject {
     @Published var activeBreakRemainingSec: Int?
     @Published var activeBreakTotalMin: Int?
     @Published var breakInterruptedByImminent = false
+    @Published var meshState: MeshUiSnapshot
+    @Published var isSnapshotFromMeshRelay = false
 
     private let store: LocalFileStore
     private let repository: DischargeRepository
     private let notifier = ShiftAlertNotifier()
+    private let meshManager = BleMeshManager()
     private var autoRefreshTask: Task<Void, Never>?
     private var breakTimerTask: Task<Void, Never>?
 
@@ -32,11 +35,18 @@ final class DischargeViewModel: ObservableObject {
         let fileStore = LocalFileStore(baseDir: LocalFileStore.defaultAppDirectory())
         self.store = fileStore
         self.repository = DischargeRepository(persistence: fileStore)
+        self.meshState = meshManager.initialSnapshot
 
         self.snapshot = repository.getLastCachedSnapshot()
         self.watchlist = fileStore.loadWatchlist()
         self.preferences = fileStore.loadPreferences()
         self.trackedObservationsCount = fileStore.loadObservations().count
+
+        meshManager.onStateChange = { [weak self] meshSnap in
+            Task { @MainActor [weak self] in
+                self?.handleMeshStateUpdate(meshSnap)
+            }
+        }
 
         if preferences.autoRefreshEnabled {
             startAutoRefreshLoop()
@@ -51,6 +61,7 @@ final class DischargeViewModel: ObservableObject {
     deinit {
         autoRefreshTask?.cancel()
         breakTimerTask?.cancel()
+        meshManager.stopMesh()
     }
 
     var watchedBookingNumbers: Set<String> {
@@ -150,8 +161,10 @@ final class DischargeViewModel: ObservableObject {
                 await notifier.postBreakInterrupted(imminentCount: fresh.statistics.imminentCount)
             }
             snapshot = fresh
+            isSnapshotFromMeshRelay = false
             trackedObservationsCount = store.loadObservations().count
             isLoading = false
+            meshManager.broadcastPublicBoardSnapshot(fresh, force: false)
             await notifier.dispatchAlerts(
                 previousSnapshot: previousSnapshot,
                 currentSnapshot: fresh,
@@ -295,6 +308,56 @@ final class DischargeViewModel: ObservableObject {
         activeBreakRemainingSec = nil
         activeBreakTotalMin = nil
         breakInterruptedByImminent = false
+    }
+
+    func setMeshEnabled(_ enabled: Bool) {
+        if enabled {
+            meshManager.startMesh()
+            if let snap = snapshot, !snap.isFromOfflineCache {
+                meshManager.broadcastPublicBoardSnapshot(snap, force: true)
+            }
+        } else {
+            meshManager.stopMesh()
+        }
+    }
+
+    func sendMeshBeacon(_ beacon: VolunteerShiftBeacon) {
+        meshManager.sendShiftMessage(beacon.wireText)
+    }
+
+    func sendMeshMessage(_ text: String) {
+        meshManager.sendShiftMessage(text)
+    }
+
+    func shareCurrentBoardToMesh() {
+        guard let snap = snapshot, !snap.isFromOfflineCache else { return }
+        meshManager.broadcastPublicBoardSnapshot(snap, force: true)
+    }
+
+    func applyLatestRelayedBoard() {
+        guard let relayed = meshState.latestRelayedSummary else { return }
+        snapshot = relayed.toRelayedQueueSnapshot()
+        isSnapshotFromMeshRelay = true
+    }
+
+    func toggleMuteMeshPeer(_ peerIdHex: String) {
+        meshManager.toggleMutePeer(peerIdHex)
+    }
+
+    func clearMeshHistory() {
+        meshManager.clearLocalHistory()
+    }
+
+    private func handleMeshStateUpdate(_ meshSnap: MeshUiSnapshot) {
+        meshState = meshSnap
+        if let relayed = meshSnap.latestRelayedSummary {
+            let shouldAdopt = snapshot == nil ||
+                (snapshot?.isFromOfflineCache == true && relayed.fetchedAtMs > (snapshot?.fetchedAtMs ?? 0))
+            if shouldAdopt {
+                snapshot = relayed.toRelayedQueueSnapshot()
+                isSnapshotFromMeshRelay = true
+            }
+        }
     }
 
     private func startAutoRefreshLoop() {

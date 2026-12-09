@@ -17,7 +17,9 @@ Instead of manually refreshing paginated tables in a mobile browser all night, v
 - **Instant Booking Number Lookup & Watchlist:** Search any booking number (such as `20260610163`), view its progress bar percentage, official stage, board page/row, and pin bookings (even before they appear on the board) for local Android status-change notifications.
 - **Queue & Wait Time Statistics:** Mean, median (50th percentile), interquartile spread (IQR 25–75%), standard deviation, rolling 60-minute & 3-hour release throughput, queue clearance ETA, stage breakdown, and `YYYYMMDD` intake cohort age breakdown.
 - **Empirical Shift Turnaround Tracking:** On-device 72-hour history measures real observed turnaround times (with 95% confidence intervals) and `Being Discharged -> Discharged` exit times during your shift.
-- **Built for Overnight Shifts:** Night-Shift dark theme, safe 3-minute Shift Mode auto-refresh, optional Keep Screen Awake, offline cache resilience, and one-tap **Shift Handoff Report** sharing to Signal, WhatsApp, or SMS.
+- **Activity-Based Volunteer Break Advisor:** Detects discharge pauses and clear-queue periods from live shift activity, recommending safe break windows with a one-tap Guarded Break Timer that calls volunteers back early if imminent releases resume.
+- **Optional Nearby Bluetooth Shift Chat (`Nearby` Tab):** Off-by-default peer-to-peer Bluetooth Low Energy mesh (Bitchat v2 compatible) for coordinating shift coverage and relaying public Cook County board counts to nearby phones when cell signal drops outside Division 5 — no accounts, phone numbers, or watchlist transmission.
+- **Built for Overnight Shifts:** Night-Shift dark theme, safe 3-minute Shift Mode auto-refresh, optional Keep Screen Awake, full-height in-app Official Portal viewer, offline cache resilience, and one-tap **Shift Handoff Report** sharing to Signal, WhatsApp, or SMS.
 
 **IMPORTANT DISCLAIMER (INDEPENDENT COMMUNITY APP):**
 Cook County Release Monitor is an independent community support tool and is **NOT affiliated with, endorsed by, or representing the Cook County Sheriff's Office or any government entity**.

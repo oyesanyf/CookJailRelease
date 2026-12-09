@@ -4,6 +4,7 @@ import CookJailReleaseCore
 struct QueueView: View {
     @ObservedObject var viewModel: DischargeViewModel
     let onOpenStatistics: () -> Void
+    let onOpenOfficialPortal: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     @FocusState private var searchFocused: Bool
@@ -150,7 +151,15 @@ struct QueueView: View {
                     .font(.title3.bold())
                     .foregroundColor(fg)
                 Spacer()
-                if snapshot.isFromOfflineCache {
+                if viewModel.isSnapshotFromMeshRelay {
+                    Text("VIA MESH")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.dischargedBg)
+                        .foregroundColor(palette.dischargedFg)
+                        .cornerRadius(6)
+                } else if snapshot.isFromOfflineCache {
                     Text("CACHED")
                         .font(.caption2.bold())
                         .padding(.horizontal, 6)
@@ -447,9 +456,7 @@ struct QueueView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             Button("Open Official Cook County Discharge Portal") {
-                if let url = URL(string: DischargeRepository.officialPortalUrl) {
-                    openURL(url)
-                }
+                onOpenOfficialPortal()
             }
             .buttonStyle(.bordered)
             .font(.footnote)
