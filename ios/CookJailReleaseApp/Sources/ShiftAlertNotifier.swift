@@ -105,6 +105,29 @@ final class ShiftAlertNotifier {
         )
     }
 
+    func postBreakInterrupted(imminentCount: Int) async {
+        let status = await authorizationStatus()
+        guard status == .authorized || status == .provisional else { return }
+        let body = imminentCount == 1
+            ? "1 detainee just entered Being Discharged (est. 5–30 min). Wrap up your break and return to Division 5."
+            : "\(imminentCount) detainees just entered Being Discharged (est. 5–30 min). Wrap up your break and return to Division 5."
+        await postNotification(
+            id: "break_return_\(Int(Date().timeIntervalSince1970))",
+            title: "Return to Division 5 — Imminent Release",
+            body: body
+        )
+    }
+
+    func postBreakCompleted(durationMin: Int) async {
+        let status = await authorizationStatus()
+        guard status == .authorized || status == .provisional else { return }
+        await postNotification(
+            id: "break_done_\(Int(Date().timeIntervalSince1970))",
+            title: "Break Timer Complete (\(durationMin) min)",
+            body: "Time to check the Cook County discharge board at Division 5."
+        )
+    }
+
     private func postNotification(id: String, title: String, body: String) async {
         let content = UNMutableNotificationContent()
         content.title = title

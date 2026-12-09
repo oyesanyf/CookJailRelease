@@ -107,6 +107,7 @@ public struct ObservationRecord: Codable, Equatable, Sendable {
     public let lastStatus: String
     public let lastCategory: DischargeCategory
     public let lastProgressPercent: Int
+    public let lastTransitionMs: Int64
 
     public init(
         bookingNumber: String,
@@ -116,7 +117,8 @@ public struct ObservationRecord: Codable, Equatable, Sendable {
         lastSeenMs: Int64,
         lastStatus: String,
         lastCategory: DischargeCategory,
-        lastProgressPercent: Int
+        lastProgressPercent: Int,
+        lastTransitionMs: Int64? = nil
     ) {
         self.bookingNumber = bookingNumber
         self.firstSeenMs = firstSeenMs
@@ -126,6 +128,136 @@ public struct ObservationRecord: Codable, Equatable, Sendable {
         self.lastStatus = lastStatus
         self.lastCategory = lastCategory
         self.lastProgressPercent = lastProgressPercent
+        self.lastTransitionMs = lastTransitionMs ?? firstSeenMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bookingNumber, firstSeenMs, firstImminentMs, dischargedAtMs
+        case lastSeenMs, lastStatus, lastCategory, lastProgressPercent, lastTransitionMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bookingNumber = try c.decode(String.self, forKey: .bookingNumber)
+        firstSeenMs = try c.decode(Int64.self, forKey: .firstSeenMs)
+        firstImminentMs = try c.decodeIfPresent(Int64.self, forKey: .firstImminentMs)
+        dischargedAtMs = try c.decodeIfPresent(Int64.self, forKey: .dischargedAtMs)
+        lastSeenMs = try c.decode(Int64.self, forKey: .lastSeenMs)
+        lastStatus = try c.decode(String.self, forKey: .lastStatus)
+        lastCategory = try c.decode(DischargeCategory.self, forKey: .lastCategory)
+        lastProgressPercent = try c.decode(Int.self, forKey: .lastProgressPercent)
+        lastTransitionMs = try c.decodeIfPresent(Int64.self, forKey: .lastTransitionMs) ?? firstSeenMs
+    }
+}
+
+public enum BreakWindowStatus: String, Codable, CaseIterable, Sendable {
+    case extendedBreakQueueClear = "EXTENDED_BREAK_QUEUE_CLEAR"
+    case pauseRecommendedBreak = "PAUSE_RECOMMENDED_BREAK"
+    case shortRotationOnly = "SHORT_ROTATION_ONLY"
+    case stayPostedActiveExits = "STAY_POSTED_ACTIVE_EXITS"
+}
+
+public struct VolunteerBreakAdvisory: Codable, Equatable, Sendable {
+    public let status: BreakWindowStatus
+    public let isPauseDetected: Bool
+    public let isVerifiedByShiftHistory: Bool
+    public let recommendedBreakMinMinutes: Int
+    public let recommendedBreakMaxMinutes: Int
+    public let monitoringSpanMinutes: Int
+    public let minutesSinceLastDischarge: Int?
+    public let minutesSinceLastBoardActivity: Int?
+    public let nearestExpectedExitMinutes: Int?
+    public let highestActiveProgressPercent: Int
+    public let longestActiveWaitObservedMinutes: Int
+    public let headline: String
+    public let guidance: String
+    public let evidenceSummary: String
+
+    public init(
+        status: BreakWindowStatus,
+        isPauseDetected: Bool,
+        isVerifiedByShiftHistory: Bool,
+        recommendedBreakMinMinutes: Int,
+        recommendedBreakMaxMinutes: Int,
+        monitoringSpanMinutes: Int,
+        minutesSinceLastDischarge: Int?,
+        minutesSinceLastBoardActivity: Int?,
+        nearestExpectedExitMinutes: Int?,
+        highestActiveProgressPercent: Int,
+        longestActiveWaitObservedMinutes: Int,
+        headline: String,
+        guidance: String,
+        evidenceSummary: String
+    ) {
+        self.status = status
+        self.isPauseDetected = isPauseDetected
+        self.isVerifiedByShiftHistory = isVerifiedByShiftHistory
+        self.recommendedBreakMinMinutes = recommendedBreakMinMinutes
+        self.recommendedBreakMaxMinutes = recommendedBreakMaxMinutes
+        self.monitoringSpanMinutes = monitoringSpanMinutes
+        self.minutesSinceLastDischarge = minutesSinceLastDischarge
+        self.minutesSinceLastBoardActivity = minutesSinceLastBoardActivity
+        self.nearestExpectedExitMinutes = nearestExpectedExitMinutes
+        self.highestActiveProgressPercent = highestActiveProgressPercent
+        self.longestActiveWaitObservedMinutes = longestActiveWaitObservedMinutes
+        self.headline = headline
+        self.guidance = guidance
+        self.evidenceSummary = evidenceSummary
+    }
+
+    public static func fallback(imminentCount: Int, activeCount: Int) -> VolunteerBreakAdvisory {
+        if activeCount == 0 {
+            return VolunteerBreakAdvisory(
+                status: .extendedBreakQueueClear,
+                isPauseDetected: true,
+                isVerifiedByShiftHistory: true,
+                recommendedBreakMinMinutes: 30,
+                recommendedBreakMaxMinutes: 60,
+                monitoringSpanMinutes: 0,
+                minutesSinceLastDischarge: nil,
+                minutesSinceLastBoardActivity: nil,
+                nearestExpectedExitMinutes: nil,
+                highestActiveProgressPercent: 0,
+                longestActiveWaitObservedMinutes: 0,
+                headline: "Queue Clear — Good Time for a Break",
+                guidance: "0 active releases pending. Safe for a 30–60 min break; keep Shift Mode on to alert if new paperwork starts.",
+                evidenceSummary: "0 active releases pending"
+            )
+        }
+        if imminentCount > 0 {
+            return VolunteerBreakAdvisory(
+                status: .stayPostedActiveExits,
+                isPauseDetected: false,
+                isVerifiedByShiftHistory: true,
+                recommendedBreakMinMinutes: 0,
+                recommendedBreakMaxMinutes: 0,
+                monitoringSpanMinutes: 0,
+                minutesSinceLastDischarge: nil,
+                minutesSinceLastBoardActivity: nil,
+                nearestExpectedExitMinutes: 5,
+                highestActiveProgressPercent: 100,
+                longestActiveWaitObservedMinutes: 0,
+                headline: "Stay Posted — Active Exits Soon",
+                guidance: "\(imminentCount) detainee(s) in Being Discharged / final stage (est. 5–30 min exit). Hold off on breaks.",
+                evidenceSummary: "\(imminentCount) imminent exit(s) active"
+            )
+        }
+        return VolunteerBreakAdvisory(
+            status: .shortRotationOnly,
+            isPauseDetected: false,
+            isVerifiedByShiftHistory: false,
+            recommendedBreakMinMinutes: 10,
+            recommendedBreakMaxMinutes: 15,
+            monitoringSpanMinutes: 0,
+            minutesSinceLastDischarge: nil,
+            minutesSinceLastBoardActivity: nil,
+            nearestExpectedExitMinutes: 45,
+            highestActiveProgressPercent: 0,
+            longestActiveWaitObservedMinutes: 0,
+            headline: "Short Tag-Team Rotation Only (10–15 Min)",
+            guidance: "Refresh to gather live shift activity before taking a longer break.",
+            evidenceSummary: "\(activeCount) actively reviewing"
+        )
     }
 }
 
@@ -273,6 +405,9 @@ public struct QueueStatistics: Codable, Equatable, Sendable {
     public let activeStageBreakdown: [StageCount]
     public let allStageBreakdown: [StageCount]
 
+    // Activity-based volunteer break window advisor
+    public let breakAdvisory: VolunteerBreakAdvisory
+
     public init(
         totalBoardCount: Int,
         imminentCount: Int,
@@ -304,7 +439,8 @@ public struct QueueStatistics: Codable, Equatable, Sendable {
         longTermOver7DaysCount: Int,
         unknownIntakeDateCount: Int,
         activeStageBreakdown: [StageCount],
-        allStageBreakdown: [StageCount]
+        allStageBreakdown: [StageCount],
+        breakAdvisory: VolunteerBreakAdvisory? = nil
     ) {
         self.totalBoardCount = totalBoardCount
         self.imminentCount = imminentCount
@@ -337,6 +473,62 @@ public struct QueueStatistics: Codable, Equatable, Sendable {
         self.unknownIntakeDateCount = unknownIntakeDateCount
         self.activeStageBreakdown = activeStageBreakdown
         self.allStageBreakdown = allStageBreakdown
+        self.breakAdvisory = breakAdvisory ?? VolunteerBreakAdvisory.fallback(
+            imminentCount: imminentCount,
+            activeCount: totalActivelyReleasingCount
+        )
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case totalBoardCount, imminentCount, activeProcessingCount, totalActivelyReleasingCount
+        case noGoHoldCount, dischargedOnBoardCount, queueLengthStats
+        case meanEstimatedWaitMin, medianEstimatedWaitMin, iqrLowMin, iqrHighMin, stdDevEstimatedWaitMin
+        case observedCompletedCount, observedMeanDurationMin, observedMedianDurationMin
+        case observedMinDurationMin, observedMaxDurationMin, observedCi95HalfWidthMin
+        case observedImminentToExitCount, observedImminentToExitMeanMin
+        case releasesLastHour, releasesLast3Hours, estimatedClearanceHours, noGoHoldRatePercent
+        case sameDayCount, sameDayPercent, recent1To7DaysCount, longTermOver7DaysCount, unknownIntakeDateCount
+        case activeStageBreakdown, allStageBreakdown, breakAdvisory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalBoardCount = try c.decode(Int.self, forKey: .totalBoardCount)
+        imminentCount = try c.decode(Int.self, forKey: .imminentCount)
+        activeProcessingCount = try c.decode(Int.self, forKey: .activeProcessingCount)
+        totalActivelyReleasingCount = try c.decode(Int.self, forKey: .totalActivelyReleasingCount)
+        noGoHoldCount = try c.decode(Int.self, forKey: .noGoHoldCount)
+        dischargedOnBoardCount = try c.decode(Int.self, forKey: .dischargedOnBoardCount)
+        queueLengthStats = try c.decode(QueueLengthStats.self, forKey: .queueLengthStats)
+        meanEstimatedWaitMin = try c.decode(Double.self, forKey: .meanEstimatedWaitMin)
+        medianEstimatedWaitMin = try c.decode(Double.self, forKey: .medianEstimatedWaitMin)
+        iqrLowMin = try c.decode(Int.self, forKey: .iqrLowMin)
+        iqrHighMin = try c.decode(Int.self, forKey: .iqrHighMin)
+        stdDevEstimatedWaitMin = try c.decode(Double.self, forKey: .stdDevEstimatedWaitMin)
+        observedCompletedCount = try c.decode(Int.self, forKey: .observedCompletedCount)
+        observedMeanDurationMin = try c.decodeIfPresent(Double.self, forKey: .observedMeanDurationMin)
+        observedMedianDurationMin = try c.decodeIfPresent(Double.self, forKey: .observedMedianDurationMin)
+        observedMinDurationMin = try c.decodeIfPresent(Int.self, forKey: .observedMinDurationMin)
+        observedMaxDurationMin = try c.decodeIfPresent(Int.self, forKey: .observedMaxDurationMin)
+        observedCi95HalfWidthMin = try c.decodeIfPresent(Double.self, forKey: .observedCi95HalfWidthMin)
+        observedImminentToExitCount = try c.decode(Int.self, forKey: .observedImminentToExitCount)
+        observedImminentToExitMeanMin = try c.decodeIfPresent(Double.self, forKey: .observedImminentToExitMeanMin)
+        releasesLastHour = try c.decode(Int.self, forKey: .releasesLastHour)
+        releasesLast3Hours = try c.decode(Int.self, forKey: .releasesLast3Hours)
+        estimatedClearanceHours = try c.decodeIfPresent(Double.self, forKey: .estimatedClearanceHours)
+        noGoHoldRatePercent = try c.decode(Int.self, forKey: .noGoHoldRatePercent)
+        sameDayCount = try c.decode(Int.self, forKey: .sameDayCount)
+        sameDayPercent = try c.decode(Int.self, forKey: .sameDayPercent)
+        recent1To7DaysCount = try c.decode(Int.self, forKey: .recent1To7DaysCount)
+        longTermOver7DaysCount = try c.decode(Int.self, forKey: .longTermOver7DaysCount)
+        unknownIntakeDateCount = try c.decode(Int.self, forKey: .unknownIntakeDateCount)
+        activeStageBreakdown = try c.decode([StageCount].self, forKey: .activeStageBreakdown)
+        allStageBreakdown = try c.decode([StageCount].self, forKey: .allStageBreakdown)
+        breakAdvisory = try c.decodeIfPresent(VolunteerBreakAdvisory.self, forKey: .breakAdvisory)
+            ?? VolunteerBreakAdvisory.fallback(
+                imminentCount: imminentCount,
+                activeCount: totalActivelyReleasingCount
+            )
     }
 }
 

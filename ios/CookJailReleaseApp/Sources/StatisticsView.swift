@@ -12,8 +12,23 @@ struct StatisticsView: View {
         Group {
             if let snapshot = viewModel.snapshot {
                 let stats = snapshot.statistics
+                let warningWatchBooking = snapshot.records.first(where: { rec in
+                    viewModel.watchedBookingNumbers.contains(rec.bookingNumber) &&
+                        rec.isActivelyReleasing &&
+                        (rec.category == .imminent || rec.progressPercent >= 50)
+                })?.bookingNumber
                 ScrollView {
                     VStack(spacing: 12) {
+                        VolunteerBreakCardView(
+                            advisory: stats.breakAdvisory,
+                            watchlistWarningBooking: warningWatchBooking,
+                            activeBreakRemainingSec: viewModel.activeBreakRemainingSec,
+                            breakInterruptedByImminent: viewModel.breakInterruptedByImminent,
+                            showDetailedMetrics: true,
+                            palette: palette,
+                            onStartBreak: { mins in viewModel.startVolunteerBreak(minutes: mins) },
+                            onEndBreak: { viewModel.endVolunteerBreak() }
+                        )
                         queueLengthTrendCard(ql: stats.queueLengthStats)
                         waitEstimatesCard(stats: stats)
                         paceAndClearanceCard(stats: stats)

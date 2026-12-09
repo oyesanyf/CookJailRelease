@@ -162,4 +162,89 @@ class DischargeRepositoryTest {
         val res = repo.fetchFullQueueSnapshot()
         assertTrue(res.isFailure)
     }
+
+    @Test
+    fun fetchFullQueueSnapshot_resolvesEmbeddedIframeFromPortalUrl_sendsReferer_andCaches() = runTest {
+        val requestsSeen = CopyOnWriteArrayList<Triple<String, String?, String?>>()
+        var portalHits = 0
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val target = request.target
+                requestsSeen.add(Triple(target, request.headers["X-Requested-With"], request.headers["Referer"]))
+                if (target == "/DetaineeDischarge") {
+                    portalHits++
+                    val iframeSrc = server.url("/grid").toString()
+                    val portalHtml = """
+                        <html><body>
+                          <div class="ratio ratio-16x9" id="detainee-discharge-iframe">
+                            <iframe src="$iframeSrc" title="IIC Discharge"></iframe>
+                          </div>
+                        </body></html>
+                    """.trimIndent()
+                    return MockResponse.Builder().code(200).body(portalHtml).build()
+                }
+                val pageNum = Regex("""page=(\d+)""").find(target)?.groupValues?.get(1)?.toInt() ?: 1
+                val booking = "20261209%03d".format(pageNum)
+                val row = """
+                    <tr>
+                      <td>$booking</td>
+                      <td><div class='progress-bar bg-info' aria-valuenow='75' style='width: 0%'></div></td>
+                      <td>Reviewing for Discharge</td>
+                      <td>NO</td>
+                    </tr>
+                """.trimIndent()
+                return MockResponse.Builder()
+                    .code(200)
+                    .body(renderPage(pageNum, totalPages = 2, rowsHtml = row, includeHeader = pageNum == 1))
+                    .build()
+            }
+        }
+
+        val portalUrl = server.url("/DetaineeDischarge").toString()
+        val repo = DischargeRepository(
+            persistence = InMemoryObservationPersistence(),
+            baseUrl = portalUrl
+        )
+
+        val first = repo.fetchFullQueueSnapshot()
+        assertTrue(first.isSuccess)
+        val snap1 = first.getOrThrow()
+        assertEquals(2, snap1.records.size)
+        assertEquals(2, snap1.totalPagesFetched)
+        assertEquals(1, portalHits)
+
+        // Grid requests must include Referer pointing back to /DetaineeDischarge
+        val gridRequests = requestsSeen.filter { it.first.startsWith("/grid") }
+        assertTrue(gridRequests.isNotEmpty())
+        assertTrue(gridRequests.all { it.third == portalUrl })
+        assertTrue(gridRequests.any { it.first.contains("page=2") && it.second == "XMLHttpRequest" })
+
+        // Second sync should reuse cached iframe base URL without re-fetching /DetaineeDischarge
+        val second = repo.fetchFullQueueSnapshot()
+        assertTrue(second.isSuccess)
+        assertEquals(1, portalHits)
+    }
+
+    @Test
+    fun isAllowedIframeTarget_enforcesHttpsCcsoDomainWhenPortalIsCcsheriff() {
+        assertTrue(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl = "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl = "https://detaineedischargeex.ccsheriff.org"
+            )
+        )
+        assertFalse(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl = "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl = "http://detaineedischargeex.ccsheriff.org"
+            )
+        )
+        assertFalse(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl = "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl = "https://evil.example.com/phish"
+            )
+        )
+    }
 }

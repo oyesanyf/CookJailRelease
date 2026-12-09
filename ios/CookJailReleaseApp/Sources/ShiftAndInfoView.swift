@@ -222,8 +222,7 @@ struct ShiftAndInfoView: View {
                 .foregroundColor(.secondary)
             Divider()
 
-            linkButton("Official CCSO Discharge Portal (iic.ccsheriff.org)", url: DischargeRepository.officialPortalUrl)
-            linkButton("Direct CCSO Discharge Board (detaineedischargeex.ccsheriff.org)", url: DischargeRepository.defaultBaseUrl)
+            linkButton("Official CCSO Discharge Portal (iic.ccsheriff.org/DetaineeDischarge)", url: DischargeRepository.officialPortalUrl)
             linkButton("Cook County Individual in Custody Locator", url: DischargeRepository.officialLocatorUrl)
             linkButton("Cook County Sheriff's Office Privacy Policy", url: DischargeRepository.officialPrivacyUrl)
             linkButton("App Privacy Policy & Source Code", url: DischargeRepository.projectPrivacyPolicyUrl)

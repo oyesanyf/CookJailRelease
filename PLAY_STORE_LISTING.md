@@ -24,8 +24,7 @@ Cook County Release Monitor is an independent community support tool and is **NO
 
 **Official Public Data Source:**
 All live status information is sourced directly from the Cook County Sheriff's Office public Detainee Discharge Tracker:
-- Official Portal: https://iic.ccsheriff.org/DetaineeDischarge
-- Direct Board: https://detaineedischargeex.ccsheriff.org/
+- Official Discharge Tracker Portal: https://iic.ccsheriff.org/DetaineeDischarge
 - Individual in Custody Locator: https://iic.ccsheriff.org/IndividualInCustodyLocator
 
 Discharge processing times vary and may take up to 5 hours or longer depending on administrative review, property clearance, or holds. Wait estimates are informational only.

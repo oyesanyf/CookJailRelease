@@ -58,6 +58,8 @@ object ShiftReportFormatter {
                         "${st.recent1To7DaysCount} recent (1-7d), ${st.longTermOver7DaysCount} long-term (>7d)"
                 )
             }
+            val ba = st.breakAdvisory
+            appendLine("BREAK WINDOW: ${ba.headline} (${ba.evidenceSummary})")
 
             val imminentBookings = snapshot.records
                 .filter { it.category == DischargeCategory.IMMINENT }

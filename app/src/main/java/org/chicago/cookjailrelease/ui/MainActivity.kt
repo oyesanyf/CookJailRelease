@@ -198,12 +198,26 @@ fun CookReleaseMonitorRoot(
                         onToggleWatch = { booking -> viewModel.toggleWatchBooking(booking) },
                         onRefresh = viewModel::refreshQueue,
                         onOpenStatistics = { selectedTab = 1 },
+                        onStartBreak = { mins ->
+                            if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            viewModel.startVolunteerBreak(mins)
+                        },
+                        onEndBreak = viewModel::endVolunteerBreak,
                         onOpenOfficialPortal = { openExternalUrl(DischargeRepository.OFFICIAL_PORTAL_URL) },
                         onOpenInmateLocator = { openExternalUrl(DischargeRepository.OFFICIAL_LOCATOR_URL) },
                         modifier = contentModifier
                     )
                     1 -> StatisticsScreen(
                         state = state,
+                        onStartBreak = { mins ->
+                            if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            viewModel.startVolunteerBreak(mins)
+                        },
+                        onEndBreak = viewModel::endVolunteerBreak,
                         onShareShiftReport = { shareShiftReport() },
                         modifier = contentModifier
                     )

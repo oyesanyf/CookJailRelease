@@ -186,4 +186,103 @@ final class DischargeRepositoryTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("500"))
         }
     }
+
+    func testFetchFullQueueSnapshotResolvesIframeFromPortalUrlSendsRefererAndCaches() async throws {
+        let host = "mock-portal-\(UUID().uuidString.lowercased()).ccsheriff.local"
+        let portalUrl = "https://\(host)/DetaineeDischarge"
+        let iframeBase = "https://\(host)/grid"
+
+        let stateLock = NSLock()
+        var portalHits = 0
+        var seenGridHeaders: [(String, String?, String?)] = []
+
+        StubCcsoURLProtocol.lock.withLock {
+            StubCcsoURLProtocol.handlersByHost[host] = { request in
+                let url = request.url!
+                if url.path == "/DetaineeDischarge" {
+                    stateLock.withLock { portalHits += 1 }
+                    let portalHtml = """
+                    <html><body>
+                      <div class="ratio ratio-16x9" id="detainee-discharge-iframe">
+                        <iframe src="\(iframeBase)" title="IIC Discharge"></iframe>
+                      </div>
+                    </body></html>
+                    """
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    return (resp, Data(portalHtml.utf8))
+                }
+                let pathWithQuery = url.query.map { "\(url.path)?\($0)" } ?? url.path
+                stateLock.withLock {
+                    seenGridHeaders.append((
+                        pathWithQuery,
+                        request.value(forHTTPHeaderField: "X-Requested-With"),
+                        request.value(forHTTPHeaderField: "Referer")
+                    ))
+                }
+                let pageNum: Int
+                if let q = url.query, let range = q.range(of: "page="), let n = Int(q[range.upperBound...]) {
+                    pageNum = n
+                } else {
+                    pageNum = 1
+                }
+                let row = """
+                <tr>
+                  <td>\(String(format: "20261209%03d", pageNum))</td>
+                  <td><div class='progress-bar bg-info' aria-valuenow='75' style='width: 0%'></div></td>
+                  <td>Reviewing for Discharge</td>
+                  <td>NO</td>
+                </tr>
+                """
+                let html = self.renderPage(page: pageNum, totalPages: 2, rowsHtml: row, includeHeader: pageNum == 1)
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (resp, Data(html.utf8))
+            }
+        }
+        defer {
+            StubCcsoURLProtocol.lock.withLock {
+                _ = StubCcsoURLProtocol.handlersByHost.removeValue(forKey: host)
+            }
+        }
+
+        let repo = DischargeRepository(
+            persistence: InMemoryObservationPersistence(),
+            baseUrl: portalUrl,
+            session: makeStubSession()
+        )
+
+        let snap1 = try await repo.fetchFullQueueSnapshot()
+        XCTAssertEqual(snap1.records.count, 2)
+        XCTAssertEqual(snap1.totalPagesFetched, 2)
+        XCTAssertEqual(stateLock.withLock { portalHits }, 1)
+
+        let captured = stateLock.withLock { seenGridHeaders }
+        XCTAssertFalse(captured.isEmpty)
+        XCTAssertTrue(captured.allSatisfy { $0.2 == portalUrl })
+        XCTAssertTrue(captured.contains { $0.0.contains("page=2") && $0.1 == "XMLHttpRequest" })
+
+        // Second refresh reuses cached iframe base URL without re-fetching /DetaineeDischarge
+        _ = try await repo.fetchFullQueueSnapshot()
+        XCTAssertEqual(stateLock.withLock { portalHits }, 1)
+    }
+
+    func testIsAllowedIframeTargetEnforcesHttpsCcsoDomain() {
+        XCTAssertTrue(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl: "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl: "https://detaineedischargeex.ccsheriff.org"
+            )
+        )
+        XCTAssertFalse(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl: "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl: "http://detaineedischargeex.ccsheriff.org"
+            )
+        )
+        XCTAssertFalse(
+            DischargeRepository.isAllowedIframeTarget(
+                portalUrl: "https://iic.ccsheriff.org/DetaineeDischarge",
+                iframeUrl: "https://evil.example.com/phish"
+            )
+        )
+    }
 }

@@ -68,6 +68,8 @@ fun QueueScreen(
     onToggleWatch: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenStatistics: () -> Unit,
+    onStartBreak: (Int) -> Unit,
+    onEndBreak: () -> Unit,
     onOpenOfficialPortal: () -> Unit,
     onOpenInmateLocator: () -> Unit,
     modifier: Modifier = Modifier
@@ -198,6 +200,29 @@ fun QueueScreen(
                     snapshot = snapshot,
                     onOpenStatistics = onOpenStatistics
                 )
+            }
+
+            val breakAdvisory = snapshot.statistics.breakAdvisory
+            val showBreakOnQueue = breakAdvisory.isPauseDetected ||
+                state.activeBreakRemainingSec != null ||
+                state.breakInterruptedByImminent
+            if (showBreakOnQueue) {
+                val warningWatchBooking = snapshot.records.firstOrNull { rec ->
+                    rec.bookingNumber in watchedSet &&
+                        rec.isActivelyReleasing &&
+                        (rec.category == DischargeCategory.IMMINENT || rec.progressPercent >= 50)
+                }?.bookingNumber
+                item(key = "volunteer_break_card") {
+                    VolunteerBreakCard(
+                        advisory = breakAdvisory,
+                        watchlistWarningBooking = warningWatchBooking,
+                        activeBreakRemainingSec = state.activeBreakRemainingSec,
+                        breakInterruptedByImminent = state.breakInterruptedByImminent,
+                        showDetailedMetrics = false,
+                        onStartBreak = onStartBreak,
+                        onEndBreak = onEndBreak
+                    )
+                }
             }
         } ?: run {
             if (!state.isLoading) {

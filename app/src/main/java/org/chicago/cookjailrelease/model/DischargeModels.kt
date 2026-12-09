@@ -59,8 +59,88 @@ data class ObservationRecord(
     val lastSeenMs: Long,
     val lastStatus: String,
     val lastCategory: DischargeCategory,
-    val lastProgressPercent: Int
+    val lastProgressPercent: Int,
+    val lastTransitionMs: Long = firstSeenMs
 )
+
+enum class BreakWindowStatus {
+    EXTENDED_BREAK_QUEUE_CLEAR,
+    PAUSE_RECOMMENDED_BREAK,
+    SHORT_ROTATION_ONLY,
+    STAY_POSTED_ACTIVE_EXITS
+}
+
+data class VolunteerBreakAdvisory(
+    val status: BreakWindowStatus,
+    val isPauseDetected: Boolean,
+    val isVerifiedByShiftHistory: Boolean,
+    val recommendedBreakMinMinutes: Int,
+    val recommendedBreakMaxMinutes: Int,
+    val monitoringSpanMinutes: Int,
+    val minutesSinceLastDischarge: Int?,
+    val minutesSinceLastBoardActivity: Int?,
+    val nearestExpectedExitMinutes: Int?,
+    val highestActiveProgressPercent: Int,
+    val longestActiveWaitObservedMinutes: Int,
+    val headline: String,
+    val guidance: String,
+    val evidenceSummary: String
+) {
+    companion object {
+        fun fallback(imminentCount: Int, activeCount: Int): VolunteerBreakAdvisory {
+            return when {
+                activeCount == 0 -> VolunteerBreakAdvisory(
+                    status = BreakWindowStatus.EXTENDED_BREAK_QUEUE_CLEAR,
+                    isPauseDetected = true,
+                    isVerifiedByShiftHistory = true,
+                    recommendedBreakMinMinutes = 30,
+                    recommendedBreakMaxMinutes = 60,
+                    monitoringSpanMinutes = 0,
+                    minutesSinceLastDischarge = null,
+                    minutesSinceLastBoardActivity = null,
+                    nearestExpectedExitMinutes = null,
+                    highestActiveProgressPercent = 0,
+                    longestActiveWaitObservedMinutes = 0,
+                    headline = "Queue Clear — Good Time for a Break",
+                    guidance = "0 active releases pending. Safe for a 30–60 min break; keep Shift Mode on to alert if new paperwork starts.",
+                    evidenceSummary = "0 active releases pending"
+                )
+                imminentCount > 0 -> VolunteerBreakAdvisory(
+                    status = BreakWindowStatus.STAY_POSTED_ACTIVE_EXITS,
+                    isPauseDetected = false,
+                    isVerifiedByShiftHistory = true,
+                    recommendedBreakMinMinutes = 0,
+                    recommendedBreakMaxMinutes = 0,
+                    monitoringSpanMinutes = 0,
+                    minutesSinceLastDischarge = null,
+                    minutesSinceLastBoardActivity = null,
+                    nearestExpectedExitMinutes = 5,
+                    highestActiveProgressPercent = 100,
+                    longestActiveWaitObservedMinutes = 0,
+                    headline = "Stay Posted — Active Exits Soon",
+                    guidance = "$imminentCount detainee(s) in Being Discharged / final stage (est. 5–30 min exit). Hold off on breaks.",
+                    evidenceSummary = "$imminentCount imminent exit(s) active"
+                )
+                else -> VolunteerBreakAdvisory(
+                    status = BreakWindowStatus.SHORT_ROTATION_ONLY,
+                    isPauseDetected = false,
+                    isVerifiedByShiftHistory = false,
+                    recommendedBreakMinMinutes = 10,
+                    recommendedBreakMaxMinutes = 15,
+                    monitoringSpanMinutes = 0,
+                    minutesSinceLastDischarge = null,
+                    minutesSinceLastBoardActivity = null,
+                    nearestExpectedExitMinutes = 45,
+                    highestActiveProgressPercent = 0,
+                    longestActiveWaitObservedMinutes = 0,
+                    headline = "Short Tag-Team Rotation Only (10–15 Min)",
+                    guidance = "Refresh to gather live shift activity before taking a longer break.",
+                    evidenceSummary = "$activeCount actively reviewing"
+                )
+            }
+        }
+    }
+}
 
 data class BookingTransition(
     val bookingNumber: String,
@@ -135,7 +215,13 @@ data class QueueStatistics(
 
     // Stage breakdowns sorted by count descending
     val activeStageBreakdown: Map<String, Int>,
-    val allStageBreakdown: Map<String, Int>
+    val allStageBreakdown: Map<String, Int>,
+
+    // Activity-based volunteer break window advisor
+    val breakAdvisory: VolunteerBreakAdvisory = VolunteerBreakAdvisory.fallback(
+        imminentCount = imminentCount,
+        activeCount = totalActivelyReleasingCount
+    )
 )
 
 data class QueueSnapshot(

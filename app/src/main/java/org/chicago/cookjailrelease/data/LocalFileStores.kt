@@ -2,6 +2,7 @@ package org.chicago.cookjailrelease.data
 
 import android.content.Context
 import org.chicago.cookjailrelease.model.AppPreferences
+import org.chicago.cookjailrelease.model.BreakWindowStatus
 import org.chicago.cookjailrelease.model.DetaineeRecord
 import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.ObservationRecord
@@ -10,6 +11,7 @@ import org.chicago.cookjailrelease.model.QueueSample
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import org.chicago.cookjailrelease.model.QueueStatistics
 import org.chicago.cookjailrelease.model.ThemePreference
+import org.chicago.cookjailrelease.model.VolunteerBreakAdvisory
 import org.chicago.cookjailrelease.model.WatchlistEntry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,15 +62,17 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
                 DischargeCategory.valueOf(obj.optString("lastCategory", DischargeCategory.ACTIVE_PROCESSING.name))
             }.getOrDefault(DischargeCategory.ACTIVE_PROCESSING)
 
+            val firstSeen = obj.optLong("firstSeenMs", 0L)
             result[booking] = ObservationRecord(
                 bookingNumber = booking,
-                firstSeenMs = obj.optLong("firstSeenMs", 0L),
+                firstSeenMs = firstSeen,
                 firstImminentMs = if (obj.isNull("firstImminentMs")) null else obj.optLong("firstImminentMs"),
                 dischargedAtMs = if (obj.isNull("dischargedAtMs")) null else obj.optLong("dischargedAtMs"),
-                lastSeenMs = obj.optLong("lastSeenMs", obj.optLong("firstSeenMs", 0L)),
+                lastSeenMs = obj.optLong("lastSeenMs", firstSeen),
                 lastStatus = obj.optString("lastStatus", ""),
                 lastCategory = category,
-                lastProgressPercent = obj.optInt("lastProgressPercent", 0)
+                lastProgressPercent = obj.optInt("lastProgressPercent", 0),
+                lastTransitionMs = obj.optLong("lastTransitionMs", firstSeen)
             )
         }
         return result
@@ -86,6 +90,7 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
                 put("lastStatus", rec.lastStatus)
                 put("lastCategory", rec.lastCategory.name)
                 put("lastProgressPercent", rec.lastProgressPercent)
+                put("lastTransitionMs", rec.lastTransitionMs)
             }
             root.put(booking, obj)
         }
@@ -234,7 +239,12 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
                 longTermOver7DaysCount = s.optInt("longTermOver7DaysCount", 0),
                 unknownIntakeDateCount = s.optInt("unknownIntakeDateCount", 0),
                 activeStageBreakdown = jsonToIntMap(s.optJSONObject("activeStageBreakdown")),
-                allStageBreakdown = jsonToIntMap(s.optJSONObject("allStageBreakdown"))
+                allStageBreakdown = jsonToIntMap(s.optJSONObject("allStageBreakdown")),
+                breakAdvisory = parseBreakAdvisory(
+                    obj = s.optJSONObject("breakAdvisory"),
+                    imminentFallback = s.optInt("imminentCount", 0),
+                    activeFallback = activeCountFallback
+                )
             )
             QueueSnapshot(
                 records = records,
@@ -330,6 +340,7 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
             put("unknownIntakeDateCount", st.unknownIntakeDateCount)
             put("activeStageBreakdown", intMapToJson(st.activeStageBreakdown))
             put("allStageBreakdown", intMapToJson(st.allStageBreakdown))
+            put("breakAdvisory", breakAdvisoryToJson(st.breakAdvisory))
         }
         val root = JSONObject().apply {
             put("records", recordsArr)
@@ -357,6 +368,54 @@ class ObservationFileStore(private val baseDir: File) : ObservationPersistence {
             result[k] = obj.optInt(k, 0)
         }
         return result
+    }
+
+    private fun breakAdvisoryToJson(ba: VolunteerBreakAdvisory): JSONObject {
+        return JSONObject().apply {
+            put("status", ba.status.name)
+            put("isPauseDetected", ba.isPauseDetected)
+            put("isVerifiedByShiftHistory", ba.isVerifiedByShiftHistory)
+            put("recommendedBreakMinMinutes", ba.recommendedBreakMinMinutes)
+            put("recommendedBreakMaxMinutes", ba.recommendedBreakMaxMinutes)
+            put("monitoringSpanMinutes", ba.monitoringSpanMinutes)
+            put("minutesSinceLastDischarge", ba.minutesSinceLastDischarge ?: JSONObject.NULL)
+            put("minutesSinceLastBoardActivity", ba.minutesSinceLastBoardActivity ?: JSONObject.NULL)
+            put("nearestExpectedExitMinutes", ba.nearestExpectedExitMinutes ?: JSONObject.NULL)
+            put("highestActiveProgressPercent", ba.highestActiveProgressPercent)
+            put("longestActiveWaitObservedMinutes", ba.longestActiveWaitObservedMinutes)
+            put("headline", ba.headline)
+            put("guidance", ba.guidance)
+            put("evidenceSummary", ba.evidenceSummary)
+        }
+    }
+
+    private fun parseBreakAdvisory(
+        obj: JSONObject?,
+        imminentFallback: Int,
+        activeFallback: Int
+    ): VolunteerBreakAdvisory {
+        if (obj == null) {
+            return VolunteerBreakAdvisory.fallback(imminentFallback, activeFallback)
+        }
+        val status = runCatching {
+            BreakWindowStatus.valueOf(obj.optString("status", BreakWindowStatus.SHORT_ROTATION_ONLY.name))
+        }.getOrDefault(BreakWindowStatus.SHORT_ROTATION_ONLY)
+        return VolunteerBreakAdvisory(
+            status = status,
+            isPauseDetected = obj.optBoolean("isPauseDetected", false),
+            isVerifiedByShiftHistory = obj.optBoolean("isVerifiedByShiftHistory", false),
+            recommendedBreakMinMinutes = obj.optInt("recommendedBreakMinMinutes", 0),
+            recommendedBreakMaxMinutes = obj.optInt("recommendedBreakMaxMinutes", 0),
+            monitoringSpanMinutes = obj.optInt("monitoringSpanMinutes", 0),
+            minutesSinceLastDischarge = if (obj.isNull("minutesSinceLastDischarge")) null else obj.optInt("minutesSinceLastDischarge"),
+            minutesSinceLastBoardActivity = if (obj.isNull("minutesSinceLastBoardActivity")) null else obj.optInt("minutesSinceLastBoardActivity"),
+            nearestExpectedExitMinutes = if (obj.isNull("nearestExpectedExitMinutes")) null else obj.optInt("nearestExpectedExitMinutes"),
+            highestActiveProgressPercent = obj.optInt("highestActiveProgressPercent", 0),
+            longestActiveWaitObservedMinutes = obj.optInt("longestActiveWaitObservedMinutes", 0),
+            headline = obj.optString("headline", ""),
+            guidance = obj.optString("guidance", ""),
+            evidenceSummary = obj.optString("evidenceSummary", "")
+        )
     }
 }
 

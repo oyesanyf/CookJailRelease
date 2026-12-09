@@ -199,4 +199,86 @@ final class QueueAnalyticsEngineTests: XCTestCase {
         let res = engine.recordAndCompute(currentRecords: [], existingObservations: stale, nowMs: nowMs)
         XCTAssertTrue(res.updatedObservations.isEmpty)
     }
+
+    func testBreakAdvisorDetectsQueueClearVerifiedPauseElapsedTighteningAndStayPosted() {
+        let t0: Int64 = 1_700_000_000_000
+        let t20m = t0 + 20 * 60_000
+        let t95m = t0 + 95 * 60_000
+        let t100m = t0 + 100 * 60_000
+
+        // 1. Cold start with 2 Reviewing + 1 pre-existing Discharged row:
+        //    pre-existing Discharged row must NOT inflate releasesLastHour!
+        let poll1 = engine.recordAndCompute(
+            currentRecords: [
+                makeRecord(booking: "20261209001", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0),
+                makeRecord(booking: "20261209002", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0),
+                makeRecord(booking: "20261209099", category: .discharged, status: "Discharged", progress: 100, minWait: 0, maxWait: 0, ageDays: 0)
+            ],
+            existingObservations: [:],
+            nowMs: t0
+        )
+        XCTAssertEqual(poll1.statistics.releasesLastHour, 0)
+        XCTAssertEqual(poll1.statistics.breakAdvisory.status, .pauseRecommendedBreak)
+        XCTAssertTrue(poll1.statistics.breakAdvisory.isPauseDetected)
+        XCTAssertFalse(poll1.statistics.breakAdvisory.isVerifiedByShiftHistory)
+        XCTAssertLessThanOrEqual(poll1.statistics.breakAdvisory.recommendedBreakMaxMinutes, 25)
+
+        // 2. +20m with unchanged board -> verified pause
+        let poll2 = engine.recordAndCompute(
+            currentRecords: [
+                makeRecord(booking: "20261209001", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0),
+                makeRecord(booking: "20261209002", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0),
+                makeRecord(booking: "20261209099", category: .discharged, status: "Discharged", progress: 100, minWait: 0, maxWait: 0, ageDays: 0)
+            ],
+            existingObservations: poll1.updatedObservations,
+            nowMs: t20m,
+            existingQueueHistory: poll1.updatedQueueHistory
+        )
+        let ba2 = poll2.statistics.breakAdvisory
+        XCTAssertEqual(ba2.status, .pauseRecommendedBreak)
+        XCTAssertTrue(ba2.isVerifiedByShiftHistory)
+        XCTAssertEqual(ba2.monitoringSpanMinutes, 20)
+        XCTAssertEqual(ba2.minutesSinceLastBoardActivity, 20)
+        XCTAssertEqual(ba2.nearestExpectedExitMinutes, 100)
+        XCTAssertEqual(ba2.recommendedBreakMaxMinutes, 45)
+
+        // 3. +95m elapsed on same detainees -> nearest exit shrinks to 25m -> short rotation
+        let poll3 = engine.recordAndCompute(
+            currentRecords: [
+                makeRecord(booking: "20261209001", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0),
+                makeRecord(booking: "20261209002", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0)
+            ],
+            existingObservations: poll2.updatedObservations,
+            nowMs: t95m,
+            existingQueueHistory: poll2.updatedQueueHistory
+        )
+        XCTAssertEqual(poll3.statistics.breakAdvisory.status, .shortRotationOnly)
+        XCTAssertEqual(poll3.statistics.breakAdvisory.nearestExpectedExitMinutes, 25)
+
+        // 4. +100m: #001 enters Being Discharged -> stay posted
+        let poll4 = engine.recordAndCompute(
+            currentRecords: [
+                makeRecord(booking: "20261209001", category: .imminent, status: "Being Discharged", progress: 100, minWait: 5, maxWait: 30, ageDays: 0),
+                makeRecord(booking: "20261209002", category: .activeProcessing, status: "Reviewing for Discharge", progress: 0, minWait: 120, maxWait: 300, ageDays: 0)
+            ],
+            existingObservations: poll3.updatedObservations,
+            nowMs: t100m,
+            existingQueueHistory: poll3.updatedQueueHistory
+        )
+        XCTAssertEqual(poll4.statistics.breakAdvisory.status, .stayPostedActiveExits)
+        XCTAssertEqual(poll4.statistics.breakAdvisory.recommendedBreakMaxMinutes, 0)
+
+        // 5. Queue Clear (only NO GO hold left) -> 30-60m extended break
+        let pollClear = engine.recordAndCompute(
+            currentRecords: [
+                makeRecord(booking: "20250604160", category: .noGoHold, status: "NO GO - Other Case", progress: 0, minWait: 0, maxWait: 0, ageDays: 550)
+            ],
+            existingObservations: poll4.updatedObservations,
+            nowMs: t100m + 10 * 60_000,
+            existingQueueHistory: poll4.updatedQueueHistory
+        )
+        XCTAssertEqual(pollClear.statistics.breakAdvisory.status, .extendedBreakQueueClear)
+        XCTAssertEqual(pollClear.statistics.breakAdvisory.recommendedBreakMinMinutes, 30)
+        XCTAssertEqual(pollClear.statistics.breakAdvisory.recommendedBreakMaxMinutes, 60)
+    }
 }

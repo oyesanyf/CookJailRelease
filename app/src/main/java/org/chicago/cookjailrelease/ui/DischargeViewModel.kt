@@ -33,7 +33,10 @@ data class DischargeUiState(
     val preferences: AppPreferences = AppPreferences(),
     val errorMessage: String? = null,
     val nextAutoRefreshInSec: Int? = null,
-    val trackedObservationsCount: Int = 0
+    val trackedObservationsCount: Int = 0,
+    val activeBreakRemainingSec: Int? = null,
+    val activeBreakTotalMin: Int? = null,
+    val breakInterruptedByImminent: Boolean = false
 )
 
 class DischargeViewModel(application: Application) : AndroidViewModel(application) {
@@ -59,6 +62,7 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<DischargeUiState> = _uiState.asStateFlow()
 
     private var autoRefreshJob: Job? = null
+    private var breakTimerJob: Job? = null
 
     init {
         notifier.ensureChannels()
@@ -77,6 +81,13 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
             val result = repository.fetchFullQueueSnapshot()
             result.onSuccess { freshSnapshot ->
                 val currentState = _uiState.value
+                val onActiveBreak = currentState.activeBreakRemainingSec != null
+                val interrupted = onActiveBreak && freshSnapshot.statistics.imminentCount > 0
+                if (interrupted) {
+                    breakTimerJob?.cancel()
+                    breakTimerJob = null
+                    notifier.notifyBreakInterrupted(freshSnapshot.statistics.imminentCount)
+                }
                 notifier.dispatchAlertsForSnapshot(
                     previousSnapshot = previousSnapshot,
                     currentSnapshot = freshSnapshot,
@@ -88,7 +99,9 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
                         isLoading = false,
                         snapshot = freshSnapshot,
                         errorMessage = null,
-                        trackedObservationsCount = observationStore.loadObservations().size
+                        trackedObservationsCount = observationStore.loadObservations().size,
+                        activeBreakRemainingSec = if (interrupted) null else it.activeBreakRemainingSec,
+                        breakInterruptedByImminent = if (interrupted) true else it.breakInterruptedByImminent
                     )
                 }
             }.onFailure { error ->
@@ -194,6 +207,52 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun startVolunteerBreak(minutes: Int) {
+        val safeMinutes = minutes.coerceIn(5, 60)
+        // Automatically guard the volunteer by enabling 3-min Shift Mode & Imminent Release alerts
+        if (!_uiState.value.preferences.autoRefreshEnabled) {
+            toggleAutoRefresh(true)
+        }
+        if (!_uiState.value.preferences.notifyImminentReleases) {
+            setNotifyImminentReleases(true)
+        }
+
+        breakTimerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeBreakTotalMin = safeMinutes,
+                activeBreakRemainingSec = safeMinutes * 60,
+                breakInterruptedByImminent = false
+            )
+        }
+        breakTimerJob = viewModelScope.launch {
+            for (sec in (safeMinutes * 60) downTo 1) {
+                _uiState.update { it.copy(activeBreakRemainingSec = sec) }
+                delay(1_000L)
+            }
+            _uiState.update {
+                it.copy(
+                    activeBreakRemainingSec = null,
+                    activeBreakTotalMin = null
+                )
+            }
+            notifier.notifyBreakCompleted(safeMinutes)
+            refreshQueue()
+        }
+    }
+
+    fun endVolunteerBreak() {
+        breakTimerJob?.cancel()
+        breakTimerJob = null
+        _uiState.update {
+            it.copy(
+                activeBreakRemainingSec = null,
+                activeBreakTotalMin = null,
+                breakInterruptedByImminent = false
+            )
+        }
     }
 
     fun buildShiftReportText(): String? {

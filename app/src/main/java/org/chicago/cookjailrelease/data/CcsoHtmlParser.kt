@@ -36,6 +36,27 @@ class CcsoHtmlParser(
     )
     private val bookingDatePrefixRegex = Regex("""^(\d{4})(\d{2})(\d{2})""")
 
+    fun hasDischargeTable(html: String): Boolean {
+        val doc: Document = Jsoup.parse(html)
+        return doc.selectFirst("table tbody") != null
+    }
+
+    fun extractEmbeddedDischargeIframeUrl(html: String, pageUrl: String): String? {
+        val doc: Document = Jsoup.parse(html, pageUrl)
+        val iframe = doc.selectFirst("#detainee-discharge-iframe iframe[src]")
+            ?: doc.select("iframe[src]").firstOrNull { el ->
+                val src = el.attr("src").lowercase(Locale.US)
+                val title = el.attr("title").lowercase(Locale.US)
+                src.contains("discharge") || title.contains("discharge")
+            }
+            ?: doc.selectFirst("iframe[src]")
+            ?: return null
+
+        val abs = iframe.absUrl("src").trim()
+        if (abs.isNotEmpty()) return abs
+        return iframe.attr("src").trim().takeIf { it.isNotEmpty() }
+    }
+
     fun parsePage(html: String, pageNumber: Int): ParsedPageResult {
         val doc: Document = Jsoup.parse(html)
 
@@ -312,7 +333,7 @@ class CcsoHtmlParser(
                 dischargedCol = 2
             )
         }
-        // Default layout observed on live https://detaineedischargeex.ccsheriff.org/
+        // Default 4-column layout observed on CCSO Detainee Discharge Tracker
         return ColumnLayout(
             bookingCol = 0,
             progressCol = 1,

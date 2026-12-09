@@ -1,12 +1,15 @@
 package org.chicago.cookjailrelease.analytics
 
 import org.chicago.cookjailrelease.model.BookingTransition
+import org.chicago.cookjailrelease.model.BreakWindowStatus
 import org.chicago.cookjailrelease.model.DetaineeRecord
 import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.ObservationRecord
 import org.chicago.cookjailrelease.model.QueueLengthStats
 import org.chicago.cookjailrelease.model.QueueSample
 import org.chicago.cookjailrelease.model.QueueStatistics
+import org.chicago.cookjailrelease.model.VolunteerBreakAdvisory
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -36,15 +39,19 @@ class QueueAnalyticsEngine(
         for (rec in currentRecords) {
             val existing = updatedMap[rec.bookingNumber]
             if (existing == null) {
+                // On cold start (!hasPriorHistory), rows already marked Discharged may have left hours ago;
+                // only timestamp newly observed discharges once live monitoring has started.
+                val initialDischargedAt = if (rec.isDischarged && hasPriorHistory) nowMs else null
                 updatedMap[rec.bookingNumber] = ObservationRecord(
                     bookingNumber = rec.bookingNumber,
                     firstSeenMs = nowMs,
                     firstImminentMs = if (rec.category == DischargeCategory.IMMINENT) nowMs else null,
-                    dischargedAtMs = if (rec.isDischarged) nowMs else null,
+                    dischargedAtMs = initialDischargedAt,
                     lastSeenMs = nowMs,
                     lastStatus = rec.dischargeStatus,
                     lastCategory = rec.category,
-                    lastProgressPercent = rec.progressPercent
+                    lastProgressPercent = rec.progressPercent,
+                    lastTransitionMs = nowMs
                 )
                 if (hasPriorHistory) {
                     transitions.add(
@@ -66,13 +73,15 @@ class QueueAnalyticsEngine(
                 }
                 val resolvedDischargedMs = when {
                     existing.dischargedAtMs != null -> existing.dischargedAtMs
-                    rec.isDischarged -> nowMs
+                    rec.isDischarged && existing.lastCategory != DischargeCategory.DISCHARGED -> nowMs
                     else -> null
                 }
 
-                if (existing.lastCategory != rec.category ||
+                val statusOrCategoryChanged = existing.lastCategory != rec.category ||
                     !existing.lastStatus.equals(rec.dischargeStatus, ignoreCase = true)
-                ) {
+                val progressChanged = existing.lastProgressPercent != rec.progressPercent
+
+                if (statusOrCategoryChanged) {
                     transitions.add(
                         BookingTransition(
                             bookingNumber = rec.bookingNumber,
@@ -91,7 +100,8 @@ class QueueAnalyticsEngine(
                     lastSeenMs = nowMs,
                     lastStatus = rec.dischargeStatus,
                     lastCategory = rec.category,
-                    lastProgressPercent = rec.progressPercent
+                    lastProgressPercent = rec.progressPercent,
+                    lastTransitionMs = if (statusOrCategoryChanged || progressChanged) nowMs else existing.lastTransitionMs
                 )
             }
         }
@@ -241,6 +251,19 @@ class QueueAnalyticsEngine(
         }
         val queueLengthStats = computeQueueLengthStats(boundedHistory)
 
+        // 9. Activity-based volunteer break window advisor
+        val breakAdvisory = computeVolunteerBreakAdvisory(
+            imminentRecords = imminentRecords,
+            activelyReleasing = activelyReleasing,
+            noGoHoldCount = noGoHoldRecords.size,
+            observations = prunedMap,
+            queueHistory = boundedHistory,
+            releasesLastHour = releasesLastHour,
+            observedCompletedCount = completedDurationsMin.size,
+            observedMinDurationMin = obsMin,
+            nowMs = nowMs
+        )
+
         val stats = QueueStatistics(
             totalBoardCount = currentRecords.size,
             imminentCount = imminentRecords.size,
@@ -271,7 +294,8 @@ class QueueAnalyticsEngine(
             longTermOver7DaysCount = longTermCount,
             unknownIntakeDateCount = unknownDateCount,
             activeStageBreakdown = activeStages,
-            allStageBreakdown = allStages
+            allStageBreakdown = allStages,
+            breakAdvisory = breakAdvisory
         )
 
         return AnalyticsComputationResult(
@@ -334,6 +358,213 @@ class QueueAnalyticsEngine(
             deltaFromPrevious = delta,
             trendPerHour = trendPerHour,
             recentSamples = samples.takeLast(48)
+        )
+    }
+
+    private fun computeVolunteerBreakAdvisory(
+        imminentRecords: List<DetaineeRecord>,
+        activelyReleasing: List<DetaineeRecord>,
+        noGoHoldCount: Int,
+        observations: Map<String, ObservationRecord>,
+        queueHistory: List<QueueSample>,
+        releasesLastHour: Int,
+        observedCompletedCount: Int,
+        observedMinDurationMin: Int?,
+        nowMs: Long
+    ): VolunteerBreakAdvisory {
+        // 1. Contiguous monitoring session span (ignores stale polls separated by > 45 min gaps)
+        val maxSessionGapMs = 45L * 60_000L
+        var sessionStartMs = queueHistory.lastOrNull()?.timestampMs ?: nowMs
+        if (queueHistory.size >= 2) {
+            for (i in queueHistory.lastIndex downTo 1) {
+                val gap = queueHistory[i].timestampMs - queueHistory[i - 1].timestampMs
+                if (gap <= maxSessionGapMs) {
+                    sessionStartMs = queueHistory[i - 1].timestampMs
+                } else {
+                    break
+                }
+            }
+        }
+        val monitoringSpanMinutes = ((nowMs - sessionStartMs) / 60_000L).toInt().coerceAtLeast(0)
+
+        // 2. Time since last genuinely observed discharge (within last 6 hours)
+        val sixHoursAgoMs = nowMs - (6L * 3_600_000L)
+        val latestDischargeMs = observations.values
+            .mapNotNull { it.dischargedAtMs }
+            .filter { it >= sixHoursAgoMs }
+            .maxOrNull()
+        val minutesSinceLastDischarge = latestDischargeMs?.let {
+            ((nowMs - it) / 60_000L).toInt().coerceAtLeast(0)
+        }
+
+        // 3. Time since any real board activity in the current monitoring session
+        var latestActivityMs: Long? = null
+        for (obs in observations.values) {
+            val d = obs.dischargedAtMs
+            if (d != null && d >= sessionStartMs && (d > obs.firstSeenMs || obs.firstSeenMs > sessionStartMs)) {
+                latestActivityMs = maxOf(latestActivityMs ?: d, d)
+            }
+            if (obs.lastTransitionMs > obs.firstSeenMs && obs.lastTransitionMs >= sessionStartMs) {
+                latestActivityMs = maxOf(latestActivityMs ?: obs.lastTransitionMs, obs.lastTransitionMs)
+            }
+            if (obs.firstSeenMs > sessionStartMs && obs.lastCategory != DischargeCategory.NO_GO_HOLD) {
+                latestActivityMs = maxOf(latestActivityMs ?: obs.firstSeenMs, obs.firstSeenMs)
+            }
+        }
+        val minutesSinceLastBoardActivity: Int? = if (latestActivityMs != null) {
+            ((nowMs - latestActivityMs) / 60_000L).toInt().coerceAtLeast(0)
+        } else if (monitoringSpanMinutes > 0) {
+            monitoringSpanMinutes
+        } else {
+            null
+        }
+
+        // 4. Elapsed-time-adjusted conservative lower bound on earliest next exit
+        val highestActiveProgress = activelyReleasing.maxOfOrNull { it.progressPercent } ?: 0
+        var longestActiveWaitObservedMin = 0
+        val nearestExpectedExitMinutes: Int? = when {
+            activelyReleasing.isEmpty() -> null
+            imminentRecords.isNotEmpty() -> imminentRecords.minOf { it.estimatedMinutesRemaining.first }
+            else -> {
+                activelyReleasing.minOf { rec ->
+                    val obs = observations[rec.bookingNumber]
+                    val elapsedMin = obs?.let { ((nowMs - it.firstSeenMs) / 60_000L).toInt().coerceAtLeast(0) } ?: 0
+                    if (elapsedMin > longestActiveWaitObservedMin) {
+                        longestActiveWaitObservedMin = elapsedMin
+                    }
+                    val stageFloor = rec.estimatedMinutesRemaining.first
+                    val empiricalBaseline = if (observedCompletedCount >= 2 && observedMinDurationMin != null) {
+                        min(stageFloor, observedMinDurationMin.coerceAtLeast(30))
+                    } else {
+                        stageFloor
+                    }
+                    val minTransitionFloor = if (rec.progressPercent >= 50) 10 else 15
+                    (empiricalBaseline - elapsedMin).coerceAtLeast(minTransitionFloor)
+                }
+            }
+        }
+
+        // 5. Evidence summary string (transparent, zero black-box claims)
+        val quietDisplay = minutesSinceLastBoardActivity?.let { "Quiet ${it}m" } ?: "First sync"
+        val dischargeDisplay = when {
+            releasesLastHour > 0 -> "$releasesLastHour discharge(s) in 60m"
+            minutesSinceLastDischarge != null -> "Last discharge ${minutesSinceLastDischarge}m ago"
+            else -> "0 discharges in 60m"
+        }
+
+        // Case 1: Active queue completely clear (0 active releases)
+        if (activelyReleasing.isEmpty()) {
+            val holdNote = if (noGoHoldCount > 0) {
+                " Only $noGoHoldCount NO GO hold(s) remain."
+            } else {
+                ""
+            }
+            return VolunteerBreakAdvisory(
+                status = BreakWindowStatus.EXTENDED_BREAK_QUEUE_CLEAR,
+                isPauseDetected = true,
+                isVerifiedByShiftHistory = true,
+                recommendedBreakMinMinutes = 30,
+                recommendedBreakMaxMinutes = 60,
+                monitoringSpanMinutes = monitoringSpanMinutes,
+                minutesSinceLastDischarge = minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity = minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes = null,
+                highestActiveProgressPercent = 0,
+                longestActiveWaitObservedMinutes = 0,
+                headline = "Queue Clear — Good Time for a Break",
+                guidance = "0 active releases are pending on the Cook County board.$holdNote Safe for a 30–60 min break or shift wrap-up; keep Shift Mode on to alert if new paperwork begins.",
+                evidenceSummary = "0 imminent • 0 active • $dischargeDisplay • $quietDisplay"
+            )
+        }
+
+        val nearestExit = nearestExpectedExitMinutes ?: 5
+
+        // Case 2: Imminent releases or active detainee approaching exit threshold -> Stay Posted
+        if (imminentRecords.isNotEmpty() || nearestExit < 15) {
+            val guidance = if (imminentRecords.isNotEmpty()) {
+                "${imminentRecords.size} detainee(s) marked Being Discharged / final stage (est. 5–30 min exit). Stay posted at Division 5 until this wave clears."
+            } else {
+                "An active detainee has already waited ${longestActiveWaitObservedMin}m on the board and may enter Being Discharged soon (est. ≥ ${nearestExit}m). Hold off on solo breaks."
+            }
+            return VolunteerBreakAdvisory(
+                status = BreakWindowStatus.STAY_POSTED_ACTIVE_EXITS,
+                isPauseDetected = false,
+                isVerifiedByShiftHistory = true,
+                recommendedBreakMinMinutes = 0,
+                recommendedBreakMaxMinutes = 0,
+                monitoringSpanMinutes = monitoringSpanMinutes,
+                minutesSinceLastDischarge = minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity = minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes = nearestExit,
+                highestActiveProgressPercent = highestActiveProgress,
+                longestActiveWaitObservedMinutes = longestActiveWaitObservedMin,
+                headline = "Stay Posted — Active Exits Soon",
+                guidance = guidance,
+                evidenceSummary = "${imminentRecords.size} imminent • Nearest est. ≥ ${nearestExit}m • $dischargeDisplay"
+            )
+        }
+
+        // Case 3: Genuine Discharge Pause (0 imminent, 0/hr releases, early-stage only, >= 35m buffer)
+        if (releasesLastHour == 0 && highestActiveProgress < 50 && nearestExit >= 35) {
+            val effectiveQuiet = minutesSinceLastBoardActivity ?: monitoringSpanMinutes
+            val verified = monitoringSpanMinutes >= 15 && effectiveQuiet >= 15
+            var safeMax = (((nearestExit - 20) / 5) * 5).coerceIn(15, 45)
+            if (!verified) {
+                // Be extra conservative on first launch before 15 min of live monitoring confirms the lull
+                safeMax = safeMax.coerceAtMost(25)
+            }
+            val safeMin = ((safeMax / 2 / 5) * 5).coerceIn(10, 20).coerceAtMost(safeMax)
+
+            val headline = if (verified) {
+                "Discharge Pause — Take a $safeMin–$safeMax Min Break"
+            } else {
+                "Possible Pause — $safeMin–$safeMax Min Break Window"
+            }
+            val guidance = if (verified) {
+                "0 imminent exits and 0 discharges in the last 60 min (no board movement for ${effectiveQuiet}m). Earliest active detainee is est. ≥ ${nearestExit}m away. Good window to step away if you need a break."
+            } else {
+                "0 imminent exits and all active detainees are early-stage ($highestActiveProgress% max progress, est. ≥ ${nearestExit}m away). Start a short break with Shift Mode on — pause confidence locks in after 15m of live polling."
+            }
+
+            return VolunteerBreakAdvisory(
+                status = BreakWindowStatus.PAUSE_RECOMMENDED_BREAK,
+                isPauseDetected = true,
+                isVerifiedByShiftHistory = verified,
+                recommendedBreakMinMinutes = safeMin,
+                recommendedBreakMaxMinutes = safeMax,
+                monitoringSpanMinutes = monitoringSpanMinutes,
+                minutesSinceLastDischarge = minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity = minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes = nearestExit,
+                highestActiveProgressPercent = highestActiveProgress,
+                longestActiveWaitObservedMinutes = longestActiveWaitObservedMin,
+                headline = headline,
+                guidance = guidance,
+                evidenceSummary = "0 imminent • $dischargeDisplay • $quietDisplay • Earliest active est. ≥ ${nearestExit}m"
+            )
+        }
+
+        // Case 4: Active flow or mid-stage progress (0 imminent, but releases moving or progress >= 50%)
+        val reason = when {
+            releasesLastHour > 0 -> "Discharges are moving ($releasesLastHour in last 60m)"
+            highestActiveProgress >= 50 -> "Detainee(s) reached $highestActiveProgress% progress (est. ≥ ${nearestExit}m)"
+            else -> "Earliest active detainee is est. ≥ ${nearestExit}m away after ${longestActiveWaitObservedMin}m waited"
+        }
+        return VolunteerBreakAdvisory(
+            status = BreakWindowStatus.SHORT_ROTATION_ONLY,
+            isPauseDetected = false,
+            isVerifiedByShiftHistory = monitoringSpanMinutes >= 15,
+            recommendedBreakMinMinutes = 10,
+            recommendedBreakMaxMinutes = 15,
+            monitoringSpanMinutes = monitoringSpanMinutes,
+            minutesSinceLastDischarge = minutesSinceLastDischarge,
+            minutesSinceLastBoardActivity = minutesSinceLastBoardActivity,
+            nearestExpectedExitMinutes = nearestExit,
+            highestActiveProgressPercent = highestActiveProgress,
+            longestActiveWaitObservedMinutes = longestActiveWaitObservedMin,
+            headline = "Short Tag-Team Rotation Only (10–15 Min)",
+            guidance = "$reason. Rotate one volunteer at a time and keep Imminent Release alerts enabled.",
+            evidenceSummary = "0 imminent • $dischargeDisplay • Max progress $highestActiveProgress% • Earliest est. ≥ ${nearestExit}m"
         )
     }
 

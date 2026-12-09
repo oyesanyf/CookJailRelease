@@ -30,9 +30,9 @@ You can clear all locally stored data at any time through Android **Settings →
 ## 4. Network Requests
 
 The app communicates over HTTPS exclusively with the public Cook County Sheriff's Office Detainee Discharge Tracker:
-- `https://detaineedischargeex.ccsheriff.org/`
+- `https://iic.ccsheriff.org/DetaineeDischarge` (and its embedded `*.ccsheriff.org` discharge table frame)
 
-When you explicitly tap official source links inside the app, Android opens your system web browser to:
+When you explicitly tap official source links inside the app, your system web browser opens:
 - `https://iic.ccsheriff.org/DetaineeDischarge`
 - `https://iic.ccsheriff.org/IndividualInCustodyLocator`
 - `https://cookcountysheriffil.gov/privacy-policy/`

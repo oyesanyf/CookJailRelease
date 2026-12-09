@@ -26,6 +26,8 @@ class ShiftAlertNotifier(private val context: Context) {
         const val CHANNEL_SHIFT = "shift_queue_alerts"
         private const val NOTIF_ID_SHIFT_IMMINENT = 4001
         private const val NOTIF_ID_SHIFT_CLEAR = 4002
+        private const val NOTIF_ID_BREAK_RETURN = 4003
+        private const val NOTIF_ID_BREAK_DONE = 4004
     }
 
     fun ensureChannels() {
@@ -118,6 +120,33 @@ class ShiftAlertNotifier(private val context: Context) {
                 )
             }
         }
+    }
+
+    fun notifyBreakInterrupted(imminentCount: Int) {
+        if (!canPostNotifications()) return
+        ensureChannels()
+        val body = if (imminentCount == 1) {
+            "1 detainee just entered Being Discharged (est. 5–30 min). Wrap up your break and return to Division 5."
+        } else {
+            "$imminentCount detainees just entered Being Discharged (est. 5–30 min). Wrap up your break and return to Division 5."
+        }
+        postNotification(
+            channelId = CHANNEL_WATCHLIST,
+            notificationId = NOTIF_ID_BREAK_RETURN,
+            title = "Return to Division 5 — Imminent Release",
+            body = body
+        )
+    }
+
+    fun notifyBreakCompleted(durationMin: Int) {
+        if (!canPostNotifications()) return
+        ensureChannels()
+        postNotification(
+            channelId = CHANNEL_SHIFT,
+            notificationId = NOTIF_ID_BREAK_DONE,
+            title = "Break Timer Complete ($durationMin min)",
+            body = "Time to check the Cook County discharge board at Division 5."
+        )
     }
 
     private fun notifyWatchlistTransition(

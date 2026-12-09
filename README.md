@@ -9,9 +9,9 @@ An independent, privacy-first **Android & iPhone (iOS)** application built for C
 Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required):
 
 1. **Download the signed APK** on your Android phone:
-   - **Direct Download (`v1.0.0`, 1.82 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0.apk
+   - **Direct Download (`v1.1.0`, 1.84 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0.apk
    - **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
-2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.0.0.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
+2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.1.0.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
 3. **Allow installation from your browser / Files app** (first time only):
    - If Android shows *"For your security, your phone currently isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** ON → tap **Back**.
 4. **Confirm install:**
@@ -23,14 +23,14 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
 
 ### Verify APK Integrity (Optional)
 - **Package ID:** `org.chicago.cookjailrelease`
-- **APK SHA-256:** `f920dd4c7ebf78cd5c9b33f56cd315dfd0422536239e1b49f36b5682f1eae457`
+- **APK SHA-256 (`v1.1.0`):** `e0c97917e5657ae758e387888ee5ba477bdb0565bd6c3892af1a34074149d766`
 - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
 
 ## Download & Install on iPhone (iOS `.ipa`)
 
 Works on any iPhone or iPad running **iOS 16.0 or newer**.
 
-- **Direct `.ipa` Download (`v1.0.0`, unsigned arm64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+- **Direct `.ipa` Download (`v1.1.0`, unsigned arm64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0-unsigned.ipa
 - **All Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
 
 > **Important Note for iPhone:** Unlike Android `.apk` files, Apple does not let iPhones install a `.ipa` directly from Safari — the `.ipa` must be signed with your free Apple ID using a computer (Windows **or** Mac) until it is published on the Apple App Store / TestFlight.
@@ -38,12 +38,12 @@ Works on any iPhone or iPad running **iOS 16.0 or newer**.
 ### Option 1 (Easiest — Works on Windows or Mac): Install the `.ipa` with Sideloadly (Free)
 
 1. **Download the `.ipa` file** onto your Windows PC or Mac:
-   - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.0.0/CookCountyReleaseMonitor-v1.0.0-unsigned.ipa
+   - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.1.0/CookCountyReleaseMonitor-v1.1.0-unsigned.ipa
 2. **Install [Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) — or [AltStore](https://altstore.io/) if you prefer automatic Wi-Fi refresh.
    - *(On Windows, install iTunes & iCloud from Apple's non-Microsoft-Store installer links listed on the Sideloadly page if you haven't already.)*
 3. **Plug your iPhone into your computer** with a USB cable, unlock your iPhone, and tap **Trust This Computer** if prompted.
 4. **Open Sideloadly:**
-   - Drag and drop `CookCountyReleaseMonitor-v1.0.0-unsigned.ipa` into the **IPA** box.
+   - Drag and drop `CookCountyReleaseMonitor-v1.1.0-unsigned.ipa` into the **IPA** box.
    - Enter your free **Apple ID** email and click **Start** (enter your Apple ID password / 2FA code when asked — Sideloadly signs the app locally with Apple's servers for your phone).
 5. **Trust the app on your iPhone (first time only):**
    - If prompted for **Developer Mode** (iOS 16+), go to **Settings → Privacy & Security → Developer Mode** → toggle **ON** and restart your iPhone.
@@ -77,8 +77,9 @@ To let anyone on iPhone install with a simple link (no computer, no 7-day limit)
 
 ## Key Features
 
-- **Real-Time 4-Column CCSO MvcGrid Scraper**: Fetches Page 1 for the official CCSO server clock and total page count, then fetches remaining pages concurrently (`Semaphore(4)`) using lightweight `X-Requested-With: XMLHttpRequest` partial HTML requests (~4.8 KB per page).
+- **Portal-First CCSO `MvcGrid` Scraper**: Starts from the official Cook County Sheriff's Office Discharge Tracker (`https://iic.ccsheriff.org/DetaineeDischarge`), dynamically resolves and validates its embedded `https://*.ccsheriff.org` board frame, reads Page 1 for the official server clock and total page count, and fetches remaining pages concurrently (`Semaphore(4)`) using lightweight `X-Requested-With: XMLHttpRequest` partial HTML requests (~4.8 KB per page).
 - **Accurate Progress & Hold Separation**: Parses the actual Bootstrap progress bar `style="width: X%"` (ignoring CCSO's hardcoded `aria-valuenow="75"`), ranks active releases by priority (`Being Discharged` -> active review), and cleanly separates **`NO GO` holds** (`NO GO - Other Case`, etc.) so volunteers aren't misled into waiting overnight when only holds remain.
+- **Activity-Based Volunteer Break Window Advisor**: Continuously tracks shift monitoring span, time since the last observed discharge, board quiet duration (no status/progress movement), and elapsed-time-adjusted minimum exit estimates across active detainees. Whenever discharges pause or the queue clears, surfaces a dedicated **Volunteer Break Window** card with a conservative recommended break window and a one-tap **Guarded Break Timer** that keeps 3-minute Shift Mode polling and Imminent Release alerts active to call volunteers back immediately if releases resume early.
 - **Cross-Sectional & Longitudinal Statistics**:
   - Mean, Median (P50), IQR (P25–P75), and Standard Deviation of remaining wait estimates across actively releasing detainees
   - On-device 72-hour empirical observation store tracking real first-seen -> `Discharged` turnaround (mean, median, min–max, 95% Student-$t$ CI) and `Being Discharged` -> exit duration

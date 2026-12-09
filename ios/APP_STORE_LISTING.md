@@ -17,9 +17,9 @@ swift test
 
 ### Install Prebuilt `.ipa` on iPhone (Windows or Mac — Free via Sideloadly / AltStore)
 
-A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.0.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
+A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.1.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
 
-1. Download `CookCountyReleaseMonitor-v1.0.0-unsigned.ipa` on your Windows PC or Mac.
+1. Download `CookCountyReleaseMonitor-v1.1.0-unsigned.ipa` on your Windows PC or Mac.
 2. Install [Sideloadly](https://sideloadly.io/) (or [AltStore](https://altstore.io/)).
 3. Plug in your iPhone via USB, unlock it, and tap **Trust This Computer**.
 4. Drop the `.ipa` into Sideloadly, sign in with your free Apple ID, and click **Start**.
@@ -68,7 +68,7 @@ Apple does not allow installing unsigned `.ipa` files directly from a web browse
 
 > Cook County Release Monitor is an independent, volunteer-built community support tool for Chicago families, loved ones, and overnight release volunteers waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
 >
-> **Important Disclaimer:** This app is an independent community support tool and is NOT affiliated with, endorsed by, or operated by the Cook County Sheriff's Office, Cook County, or any government entity. All live release status data is retrieved directly from the publicly accessible Cook County Sheriff's Office Detainee Discharge Tracker (`https://iic.ccsheriff.org/DetaineeDischarge` / `https://detaineedischargeex.ccsheriff.org/`).
+> **Important Disclaimer:** This app is an independent community support tool and is NOT affiliated with, endorsed by, or operated by the Cook County Sheriff's Office, Cook County, or any government entity. All live release status data is retrieved directly from the publicly accessible Cook County Sheriff's Office Detainee Discharge Tracker (`https://iic.ccsheriff.org/DetaineeDischarge`).
 >
 > **Key Features:**
 > - **Live Multi-Page Release Board:** Syncs every page of the public discharge board concurrently and ranks active discharges (`Being Discharged` first) while clearly separating `NO GO` holds.
@@ -84,14 +84,13 @@ Apple does not allow installing unsigned `.ipa` files directly from a web browse
 ### Guideline 5.2.1 / Public Government Data Compliance
 - The app displays an explicit non-affiliation disclaimer banner on both the **Queue** tab and the **Shift & Info** tab, clearly linking to the official public Cook County Sheriff's Office source URLs:
   - `https://iic.ccsheriff.org/DetaineeDischarge`
-  - `https://detaineedischargeex.ccsheriff.org/`
-  - `https://iic.ccsheriff.org/`
+  - `https://iic.ccsheriff.org/IndividualInCustodyLocator`
 - The app does not use official government seals, badges, or impersonated branding.
 - **Reviewer Notes Tip:** Mention explicitly in App Review Notes that this is an independent community volunteer utility reading the public, unauthenticated Cook County Sheriff's Office Detainee Discharge Tracker directly on-device, with prominent disclaimers and direct links to the official `.org` source.
 
 ### App Privacy Nutrition Label (App Store Connect)
 - **Data Collection:** **Data Not Collected**
   - The app contains **zero** analytics, crash reporters, ad SDKs, or developer backend servers.
-  - All requests go exclusively from the user's iPhone over HTTPS to `detaineedischargeex.ccsheriff.org` (and optional browser links to `iic.ccsheriff.org`).
+  - All requests go exclusively from the user's iPhone over HTTPS to `https://iic.ccsheriff.org/DetaineeDischarge` (and its embedded `*.ccsheriff.org` discharge frame).
   - Watchlist booking numbers, preferences, cached board snapshots, and 72-hour queue observations stay strictly in the app's local `Application Support` sandbox and are deleted when the app is uninstalled.
 - **Privacy Policy URL:** `https://github.com/oyesanyf/CookJailRelease/blob/main/PRIVACY_POLICY.md`

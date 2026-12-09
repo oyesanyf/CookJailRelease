@@ -17,15 +17,14 @@ public enum DischargeFetchError: LocalizedError, Sendable {
     }
 }
 
-public final class DischargeRepository: Sendable {
-    public static let defaultBaseUrl = "https://detaineedischargeex.ccsheriff.org"
+public final class DischargeRepository: @unchecked Sendable {
     public static let officialPortalUrl = "https://iic.ccsheriff.org/DetaineeDischarge"
     public static let officialLocatorUrl = "https://iic.ccsheriff.org/IndividualInCustodyLocator"
     public static let officialPrivacyUrl = "https://cookcountysheriffil.gov/privacy-policy/"
     public static let projectPrivacyPolicyUrl = "https://github.com/oyesanyf/CookJailRelease/blob/main/PRIVACY_POLICY.md"
     public static let projectGitHubUrl = "https://github.com/oyesanyf/CookJailRelease"
 
-    private static let userAgent = "CookCountyReleaseMonitor/1.0 (iOS; Independent Community Support Tool)"
+    private static let userAgent = "CookCountyReleaseMonitor/1.1 (iOS; Independent Community Support Tool)"
 
     private let persistence: ObservationPersistence
     private let baseUrl: String
@@ -35,10 +34,12 @@ public final class DischargeRepository: Sendable {
     private let maxConcurrentPages: Int
     private let maxPagesCap: Int
     private let nowProvider: @Sendable () -> Date
+    private let cacheLock = NSLock()
+    private var cachedGridBaseUrl: String?
 
     public init(
         persistence: ObservationPersistence,
-        baseUrl: String = DischargeRepository.defaultBaseUrl,
+        baseUrl: String = DischargeRepository.officialPortalUrl,
         session: URLSession = DischargeRepository.defaultSession(),
         parser: CcsoHtmlParser = CcsoHtmlParser(),
         analyticsEngine: QueueAnalyticsEngine = QueueAnalyticsEngine(),
@@ -56,6 +57,35 @@ public final class DischargeRepository: Sendable {
         self.nowProvider = nowProvider
     }
 
+    public static func isAllowedIframeTarget(portalUrl: String, iframeUrl: String) -> Bool {
+        guard let portal = URL(string: portalUrl),
+              let iframe = URL(string: iframeUrl),
+              let portalHost = portal.host?.lowercased(),
+              let iframeHost = iframe.host?.lowercased(),
+              let iframeScheme = iframe.scheme?.lowercased() else {
+            return false
+        }
+
+        let isCcsoPortal = portalHost == "ccsheriff.org" || portalHost.hasSuffix(".ccsheriff.org")
+        if isCcsoPortal {
+            return iframeScheme == "https" &&
+                (iframeHost == "ccsheriff.org" || iframeHost.hasSuffix(".ccsheriff.org"))
+        }
+
+        guard iframeScheme == "http" || iframeScheme == "https" else { return false }
+        if iframeHost == portalHost { return true }
+        let loopback: Set<String> = ["localhost", "127.0.0.1", "::1"]
+        if loopback.contains(portalHost) && loopback.contains(iframeHost) { return true }
+        if portalHost.hasSuffix(".ccsheriff.local") && iframeHost.hasSuffix(".ccsheriff.local") { return true }
+        return false
+    }
+
+    private struct ResolvedBoardEntry {
+        let gridBaseUrl: String
+        let page1Html: String
+        let refererUrl: String?
+    }
+
     public static func defaultSession() -> URLSession {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 12
@@ -71,11 +101,10 @@ public final class DischargeRepository: Sendable {
 
     public func fetchFullQueueSnapshot() async throws -> QueueSnapshot {
         let startedMs = Int64(nowProvider().timeIntervalSince1970 * 1000)
-        let normalizedBase = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
 
-        // 1. Fetch Page 1 (full page to read official CCSO server clock + total page count)
-        let page1Html = try await fetchHtml(urlString: "\(normalizedBase)/", isXhrPartial: false)
-        let page1Parsed = parser.parsePage(html: page1Html, pageNumber: 1)
+        // 1. Resolve official portal URL (direct board or validated embedded iframe) + Page 1 HTML
+        let entry = try await resolveBoardEntry()
+        let page1Parsed = parser.parsePage(html: entry.page1Html, pageNumber: 1)
 
         var pagesMap: [Int: ParsedPageResult] = [1: page1Parsed]
         var targetMaxPage = min(max(page1Parsed.detectedMaxPage, 1), maxPagesCap)
@@ -85,7 +114,8 @@ public final class DischargeRepository: Sendable {
         while nextPageToFetch <= targetMaxPage {
             let batchPages = Array(nextPageToFetch...targetMaxPage)
             let batchResults = try await fetchPagesConcurrently(
-                normalizedBase: normalizedBase,
+                gridBaseUrl: entry.gridBaseUrl,
+                refererUrl: entry.refererUrl,
                 pageNumbers: batchPages
             )
 
@@ -145,8 +175,62 @@ public final class DischargeRepository: Sendable {
         return snapshot
     }
 
+    private func resolveBoardEntry() async throws -> ResolvedBoardEntry {
+        let cached = cacheLock.withLock { cachedGridBaseUrl }
+        if let cached {
+            if let cachedHtml = try? await fetchHtml(
+                urlString: buildGridPageUrl(gridBase: cached, pageNum: 1),
+                isXhrPartial: false,
+                referer: baseUrl
+            ), parser.hasDischargeTable(html: cachedHtml) {
+                return ResolvedBoardEntry(gridBaseUrl: cached, page1Html: cachedHtml, refererUrl: baseUrl)
+            }
+            cacheLock.withLock { cachedGridBaseUrl = nil }
+        }
+
+        let initialUrl = buildGridPageUrl(gridBase: baseUrl, pageNum: 1)
+        let portalHtml = try await fetchHtml(urlString: initialUrl, isXhrPartial: false, referer: nil)
+        if parser.hasDischargeTable(html: portalHtml) {
+            let trimmed = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
+            return ResolvedBoardEntry(gridBaseUrl: trimmed, page1Html: portalHtml, refererUrl: nil)
+        }
+
+        guard let iframeUrl = parser.extractEmbeddedDischargeIframeUrl(html: portalHtml, pageUrl: baseUrl) else {
+            throw DischargeFetchError.emptyResponse(baseUrl)
+        }
+        guard Self.isAllowedIframeTarget(portalUrl: baseUrl, iframeUrl: iframeUrl) else {
+            throw DischargeFetchError.invalidUrl(iframeUrl)
+        }
+
+        let resolvedBase = iframeUrl.hasSuffix("/") ? String(iframeUrl.dropLast()) : iframeUrl
+        let page1Html = try await fetchHtml(
+            urlString: buildGridPageUrl(gridBase: resolvedBase, pageNum: 1),
+            isXhrPartial: false,
+            referer: baseUrl
+        )
+        guard parser.hasDischargeTable(html: page1Html) else {
+            throw DischargeFetchError.emptyResponse(resolvedBase)
+        }
+
+        cacheLock.withLock { cachedGridBaseUrl = resolvedBase }
+        return ResolvedBoardEntry(gridBaseUrl: resolvedBase, page1Html: page1Html, refererUrl: baseUrl)
+    }
+
+    private func buildGridPageUrl(gridBase: String, pageNum: Int) -> String {
+        let trimmed = gridBase.hasSuffix("/") ? String(gridBase.dropLast()) : gridBase
+        let hasPath = (URL(string: trimmed)?.path ?? "").isEmpty == false
+        if pageNum <= 1 {
+            return hasPath ? trimmed : "\(trimmed)/"
+        }
+        if trimmed.contains("?") {
+            return "\(trimmed)&page=\(pageNum)"
+        }
+        return hasPath ? "\(trimmed)?page=\(pageNum)" : "\(trimmed)/?page=\(pageNum)"
+    }
+
     private func fetchPagesConcurrently(
-        normalizedBase: String,
+        gridBaseUrl: String,
+        refererUrl: String?,
         pageNumbers: [Int]
     ) async throws -> [ParsedPageResult] {
         try await withThrowingTaskGroup(of: ParsedPageResult.self) { group in
@@ -160,8 +244,9 @@ public final class DischargeRepository: Sendable {
                 inFlight += 1
                 group.addTask {
                     let html = try await self.fetchHtml(
-                        urlString: "\(normalizedBase)/?page=\(pageNum)",
-                        isXhrPartial: true
+                        urlString: self.buildGridPageUrl(gridBase: gridBaseUrl, pageNum: pageNum),
+                        isXhrPartial: true,
+                        referer: refererUrl
                     )
                     return self.parser.parsePage(html: html, pageNumber: pageNum)
                 }
@@ -172,8 +257,9 @@ public final class DischargeRepository: Sendable {
                 if let nextPage = iterator.next() {
                     group.addTask {
                         let html = try await self.fetchHtml(
-                            urlString: "\(normalizedBase)/?page=\(nextPage)",
-                            isXhrPartial: true
+                            urlString: self.buildGridPageUrl(gridBase: gridBaseUrl, pageNum: nextPage),
+                            isXhrPartial: true,
+                            referer: refererUrl
                         )
                         return self.parser.parsePage(html: html, pageNumber: nextPage)
                     }
@@ -184,7 +270,7 @@ public final class DischargeRepository: Sendable {
         }
     }
 
-    private func fetchHtml(urlString: String, isXhrPartial: Bool) async throws -> String {
+    private func fetchHtml(urlString: String, isXhrPartial: Bool, referer: String?) async throws -> String {
         guard let url = URL(string: urlString) else {
             throw DischargeFetchError.invalidUrl(urlString)
         }
@@ -193,6 +279,9 @@ public final class DischargeRepository: Sendable {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let referer, !referer.isEmpty {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
         if isXhrPartial {
             // NonFactors.Mvc.Grid returns a ~4.8 KB partial grid instead of the 13 KB full page
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")

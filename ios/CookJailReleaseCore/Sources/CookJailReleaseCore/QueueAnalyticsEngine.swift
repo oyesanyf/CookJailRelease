@@ -58,14 +58,17 @@ public struct QueueAnalyticsEngine: Sendable {
                 let resolvedDischargedMs: Int64?
                 if let prevDischarged = existing.dischargedAtMs {
                     resolvedDischargedMs = prevDischarged
-                } else if rec.isDischarged {
+                } else if rec.isDischarged && existing.lastCategory != .discharged {
                     resolvedDischargedMs = nowMs
                 } else {
                     resolvedDischargedMs = nil
                 }
 
-                if existing.lastCategory != rec.category ||
-                    existing.lastStatus.caseInsensitiveCompare(rec.dischargeStatus) != .orderedSame {
+                let statusOrCategoryChanged = existing.lastCategory != rec.category ||
+                    existing.lastStatus.caseInsensitiveCompare(rec.dischargeStatus) != .orderedSame
+                let progressChanged = existing.lastProgressPercent != rec.progressPercent
+
+                if statusOrCategoryChanged {
                     transitions.append(
                         BookingTransition(
                             bookingNumber: rec.bookingNumber,
@@ -86,18 +89,21 @@ public struct QueueAnalyticsEngine: Sendable {
                     lastSeenMs: nowMs,
                     lastStatus: rec.dischargeStatus,
                     lastCategory: rec.category,
-                    lastProgressPercent: rec.progressPercent
+                    lastProgressPercent: rec.progressPercent,
+                    lastTransitionMs: (statusOrCategoryChanged || progressChanged) ? nowMs : existing.lastTransitionMs
                 )
             } else {
+                let initialDischargedAt: Int64? = (rec.isDischarged && hasPriorHistory) ? nowMs : nil
                 updatedMap[rec.bookingNumber] = ObservationRecord(
                     bookingNumber: rec.bookingNumber,
                     firstSeenMs: nowMs,
                     firstImminentMs: rec.category == .imminent ? nowMs : nil,
-                    dischargedAtMs: rec.isDischarged ? nowMs : nil,
+                    dischargedAtMs: initialDischargedAt,
                     lastSeenMs: nowMs,
                     lastStatus: rec.dischargeStatus,
                     lastCategory: rec.category,
-                    lastProgressPercent: rec.progressPercent
+                    lastProgressPercent: rec.progressPercent,
+                    lastTransitionMs: nowMs
                 )
                 if hasPriorHistory {
                     transitions.append(
@@ -253,6 +259,18 @@ public struct QueueAnalyticsEngine: Sendable {
 
         let queueLengthStats = computeQueueLengthStats(samples: prunedHistory)
 
+        let breakAdvisory = computeVolunteerBreakAdvisory(
+            imminentRecords: imminentRecords,
+            activelyReleasing: activelyReleasing,
+            noGoHoldCount: noGoHoldRecords.count,
+            observations: prunedMap,
+            queueHistory: prunedHistory,
+            releasesLastHour: releasesLastHour,
+            observedCompletedCount: completedDurationsMin.count,
+            observedMinDurationMin: obsMin,
+            nowMs: nowMs
+        )
+
         let stats = QueueStatistics(
             totalBoardCount: currentRecords.count,
             imminentCount: imminentRecords.count,
@@ -284,7 +302,8 @@ public struct QueueAnalyticsEngine: Sendable {
             longTermOver7DaysCount: longTermCount,
             unknownIntakeDateCount: unknownDateCount,
             activeStageBreakdown: activeStages,
-            allStageBreakdown: allStages
+            allStageBreakdown: allStages,
+            breakAdvisory: breakAdvisory
         )
 
         return AnalyticsComputationResult(
@@ -344,6 +363,213 @@ public struct QueueAnalyticsEngine: Sendable {
             deltaFromPrevious: delta,
             trendPerHour: trendPerHour,
             recentSamples: Array(samples.suffix(48))
+        )
+    }
+
+    private func computeVolunteerBreakAdvisory(
+        imminentRecords: [DetaineeRecord],
+        activelyReleasing: [DetaineeRecord],
+        noGoHoldCount: Int,
+        observations: [String: ObservationRecord],
+        queueHistory: [QueueSample],
+        releasesLastHour: Int,
+        observedCompletedCount: Int,
+        observedMinDurationMin: Int?,
+        nowMs: Int64
+    ) -> VolunteerBreakAdvisory {
+        let maxSessionGapMs: Int64 = 45 * 60_000
+        var sessionStartMs = queueHistory.last?.timestampMs ?? nowMs
+        if queueHistory.count >= 2 {
+            var idx = queueHistory.count - 1
+            while idx >= 1 {
+                let gap = queueHistory[idx].timestampMs - queueHistory[idx - 1].timestampMs
+                if gap <= maxSessionGapMs {
+                    sessionStartMs = queueHistory[idx - 1].timestampMs
+                    idx -= 1
+                } else {
+                    break
+                }
+            }
+        }
+        let monitoringSpanMinutes = max(0, Int((nowMs - sessionStartMs) / 60_000))
+
+        let sixHoursAgoMs = nowMs - (6 * 3_600_000)
+        let latestDischargeMs = observations.values
+            .compactMap { $0.dischargedAtMs }
+            .filter { $0 >= sixHoursAgoMs }
+            .max()
+        let minutesSinceLastDischarge = latestDischargeMs.map { max(0, Int((nowMs - $0) / 60_000)) }
+
+        var latestActivityMs: Int64?
+        for obs in observations.values {
+            if let d = obs.dischargedAtMs, d >= sessionStartMs, (d > obs.firstSeenMs || obs.firstSeenMs > sessionStartMs) {
+                latestActivityMs = max(latestActivityMs ?? d, d)
+            }
+            if obs.lastTransitionMs > obs.firstSeenMs && obs.lastTransitionMs >= sessionStartMs {
+                latestActivityMs = max(latestActivityMs ?? obs.lastTransitionMs, obs.lastTransitionMs)
+            }
+            if obs.firstSeenMs > sessionStartMs && obs.lastCategory != .noGoHold {
+                latestActivityMs = max(latestActivityMs ?? obs.firstSeenMs, obs.firstSeenMs)
+            }
+        }
+
+        let minutesSinceLastBoardActivity: Int?
+        if let lastAct = latestActivityMs {
+            minutesSinceLastBoardActivity = max(0, Int((nowMs - lastAct) / 60_000))
+        } else if monitoringSpanMinutes > 0 {
+            minutesSinceLastBoardActivity = monitoringSpanMinutes
+        } else {
+            minutesSinceLastBoardActivity = nil
+        }
+
+        let highestActiveProgress = activelyReleasing.map { $0.progressPercent }.max() ?? 0
+        var longestActiveWaitObservedMin = 0
+        let nearestExpectedExitMinutes: Int?
+        if activelyReleasing.isEmpty {
+            nearestExpectedExitMinutes = nil
+        } else if !imminentRecords.isEmpty {
+            nearestExpectedExitMinutes = imminentRecords.map { $0.estimatedMinutesRemaining.minMinutes }.min() ?? 5
+        } else {
+            var bestMin: Int?
+            for rec in activelyReleasing {
+                let elapsedMin: Int
+                if let obs = observations[rec.bookingNumber] {
+                    elapsedMin = max(0, Int((nowMs - obs.firstSeenMs) / 60_000))
+                } else {
+                    elapsedMin = 0
+                }
+                if elapsedMin > longestActiveWaitObservedMin {
+                    longestActiveWaitObservedMin = elapsedMin
+                }
+                let stageFloor = rec.estimatedMinutesRemaining.minMinutes
+                let empiricalBaseline: Int
+                if observedCompletedCount >= 2, let obsMin = observedMinDurationMin {
+                    empiricalBaseline = min(stageFloor, max(obsMin, 30))
+                } else {
+                    empiricalBaseline = stageFloor
+                }
+                let minTransitionFloor = rec.progressPercent >= 50 ? 10 : 15
+                let adjusted = max(minTransitionFloor, empiricalBaseline - elapsedMin)
+                bestMin = bestMin.map { min($0, adjusted) } ?? adjusted
+            }
+            nearestExpectedExitMinutes = bestMin
+        }
+
+        let quietDisplay = minutesSinceLastBoardActivity.map { "Quiet \($0)m" } ?? "First sync"
+        let dischargeDisplay: String
+        if releasesLastHour > 0 {
+            dischargeDisplay = "\(releasesLastHour) discharge(s) in 60m"
+        } else if let mins = minutesSinceLastDischarge {
+            dischargeDisplay = "Last discharge \(mins)m ago"
+        } else {
+            dischargeDisplay = "0 discharges in 60m"
+        }
+
+        if activelyReleasing.isEmpty {
+            let holdNote = noGoHoldCount > 0 ? " Only \(noGoHoldCount) NO GO hold(s) remain." : ""
+            return VolunteerBreakAdvisory(
+                status: .extendedBreakQueueClear,
+                isPauseDetected: true,
+                isVerifiedByShiftHistory: true,
+                recommendedBreakMinMinutes: 30,
+                recommendedBreakMaxMinutes: 60,
+                monitoringSpanMinutes: monitoringSpanMinutes,
+                minutesSinceLastDischarge: minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity: minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes: nil,
+                highestActiveProgressPercent: 0,
+                longestActiveWaitObservedMinutes: 0,
+                headline: "Queue Clear — Good Time for a Break",
+                guidance: "0 active releases are pending on the Cook County board.\(holdNote) Safe for a 30–60 min break or shift wrap-up; keep Shift Mode on to alert if new paperwork begins.",
+                evidenceSummary: "0 imminent • 0 active • \(dischargeDisplay) • \(quietDisplay)"
+            )
+        }
+
+        let nearestExit = nearestExpectedExitMinutes ?? 5
+
+        if !imminentRecords.isEmpty || nearestExit < 15 {
+            let guidance: String
+            if !imminentRecords.isEmpty {
+                guidance = "\(imminentRecords.count) detainee(s) marked Being Discharged / final stage (est. 5–30 min exit). Stay posted at Division 5 until this wave clears."
+            } else {
+                guidance = "An active detainee has already waited \(longestActiveWaitObservedMin)m on the board and may enter Being Discharged soon (est. ≥ \(nearestExit)m). Hold off on solo breaks."
+            }
+            return VolunteerBreakAdvisory(
+                status: .stayPostedActiveExits,
+                isPauseDetected: false,
+                isVerifiedByShiftHistory: true,
+                recommendedBreakMinMinutes: 0,
+                recommendedBreakMaxMinutes: 0,
+                monitoringSpanMinutes: monitoringSpanMinutes,
+                minutesSinceLastDischarge: minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity: minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes: nearestExit,
+                highestActiveProgressPercent: highestActiveProgress,
+                longestActiveWaitObservedMinutes: longestActiveWaitObservedMin,
+                headline: "Stay Posted — Active Exits Soon",
+                guidance: guidance,
+                evidenceSummary: "\(imminentRecords.count) imminent • Nearest est. ≥ \(nearestExit)m • \(dischargeDisplay)"
+            )
+        }
+
+        if releasesLastHour == 0 && highestActiveProgress < 50 && nearestExit >= 35 {
+            let effectiveQuiet = minutesSinceLastBoardActivity ?? monitoringSpanMinutes
+            let verified = monitoringSpanMinutes >= 15 && effectiveQuiet >= 15
+            var safeMax = min(max(((nearestExit - 20) / 5) * 5, 15), 45)
+            if !verified {
+                safeMax = min(safeMax, 25)
+            }
+            let safeMin = min(max(((safeMax / 2) / 5) * 5, 10), min(20, safeMax))
+
+            let headline = verified
+                ? "Discharge Pause — Take a \(safeMin)–\(safeMax) Min Break"
+                : "Possible Pause — \(safeMin)–\(safeMax) Min Break Window"
+            let guidance = verified
+                ? "0 imminent exits and 0 discharges in the last 60 min (no board movement for \(effectiveQuiet)m). Earliest active detainee is est. ≥ \(nearestExit)m away. Good window to step away if you need a break."
+                : "0 imminent exits and all active detainees are early-stage (\(highestActiveProgress)% max progress, est. ≥ \(nearestExit)m away). Start a short break with Shift Mode on — pause confidence locks in after 15m of live polling."
+
+            return VolunteerBreakAdvisory(
+                status: .pauseRecommendedBreak,
+                isPauseDetected: true,
+                isVerifiedByShiftHistory: verified,
+                recommendedBreakMinMinutes: safeMin,
+                recommendedBreakMaxMinutes: safeMax,
+                monitoringSpanMinutes: monitoringSpanMinutes,
+                minutesSinceLastDischarge: minutesSinceLastDischarge,
+                minutesSinceLastBoardActivity: minutesSinceLastBoardActivity,
+                nearestExpectedExitMinutes: nearestExit,
+                highestActiveProgressPercent: highestActiveProgress,
+                longestActiveWaitObservedMinutes: longestActiveWaitObservedMin,
+                headline: headline,
+                guidance: guidance,
+                evidenceSummary: "0 imminent • \(dischargeDisplay) • \(quietDisplay) • Earliest active est. ≥ \(nearestExit)m"
+            )
+        }
+
+        let reason: String
+        if releasesLastHour > 0 {
+            reason = "Discharges are moving (\(releasesLastHour) in last 60m)"
+        } else if highestActiveProgress >= 50 {
+            reason = "Detainee(s) reached \(highestActiveProgress)% progress (est. ≥ \(nearestExit)m)"
+        } else {
+            reason = "Earliest active detainee is est. ≥ \(nearestExit)m away after \(longestActiveWaitObservedMin)m waited"
+        }
+
+        return VolunteerBreakAdvisory(
+            status: .shortRotationOnly,
+            isPauseDetected: false,
+            isVerifiedByShiftHistory: monitoringSpanMinutes >= 15,
+            recommendedBreakMinMinutes: 10,
+            recommendedBreakMaxMinutes: 15,
+            monitoringSpanMinutes: monitoringSpanMinutes,
+            minutesSinceLastDischarge: minutesSinceLastDischarge,
+            minutesSinceLastBoardActivity: minutesSinceLastBoardActivity,
+            nearestExpectedExitMinutes: nearestExit,
+            highestActiveProgressPercent: highestActiveProgress,
+            longestActiveWaitObservedMinutes: longestActiveWaitObservedMin,
+            headline: "Short Tag-Team Rotation Only (10–15 Min)",
+            guidance: "\(reason). Rotate one volunteer at a time and keep Imminent Release alerts enabled.",
+            evidenceSummary: "0 imminent • \(dischargeDisplay) • Max progress \(highestActiveProgress)% • Earliest est. ≥ \(nearestExit)m"
         )
     }
 

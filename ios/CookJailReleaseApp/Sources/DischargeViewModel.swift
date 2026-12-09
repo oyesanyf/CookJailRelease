@@ -18,11 +18,15 @@ final class DischargeViewModel: ObservableObject {
     @Published var nextAutoRefreshInSec: Int?
     @Published var trackedObservationsCount = 0
     @Published var notificationsAuthorized = false
+    @Published var activeBreakRemainingSec: Int?
+    @Published var activeBreakTotalMin: Int?
+    @Published var breakInterruptedByImminent = false
 
     private let store: LocalFileStore
     private let repository: DischargeRepository
     private let notifier = ShiftAlertNotifier()
     private var autoRefreshTask: Task<Void, Never>?
+    private var breakTimerTask: Task<Void, Never>?
 
     init() {
         let fileStore = LocalFileStore(baseDir: LocalFileStore.defaultAppDirectory())
@@ -46,6 +50,7 @@ final class DischargeViewModel: ObservableObject {
 
     deinit {
         autoRefreshTask?.cancel()
+        breakTimerTask?.cancel()
     }
 
     var watchedBookingNumbers: Set<String> {
@@ -135,6 +140,15 @@ final class DischargeViewModel: ObservableObject {
 
         do {
             let fresh = try await repository.fetchFullQueueSnapshot()
+            let wasOnBreak = activeBreakRemainingSec != nil
+            let interrupted = wasOnBreak && fresh.statistics.imminentCount > 0
+            if interrupted {
+                breakTimerTask?.cancel()
+                breakTimerTask = nil
+                activeBreakRemainingSec = nil
+                breakInterruptedByImminent = true
+                await notifier.postBreakInterrupted(imminentCount: fresh.statistics.imminentCount)
+            }
             snapshot = fresh
             trackedObservationsCount = store.loadObservations().count
             isLoading = false
@@ -242,6 +256,45 @@ final class DischargeViewModel: ObservableObject {
             return "Cook County Release Monitor — no live snapshot synced yet."
         }
         return ShiftReportFormatter.formatShiftHandoffReport(snapshot: snap, watchlist: watchlist)
+    }
+
+    func startVolunteerBreak(minutes: Int) {
+        let safeMinutes = min(max(minutes, 5), 60)
+        if !preferences.autoRefreshEnabled {
+            setAutoRefresh(true)
+        }
+        if !preferences.notifyImminentReleases {
+            setNotifyImminentReleases(true)
+        }
+        if !notificationsAuthorized {
+            Task { await requestNotificationPermission() }
+        }
+
+        breakTimerTask?.cancel()
+        activeBreakTotalMin = safeMinutes
+        activeBreakRemainingSec = safeMinutes * 60
+        breakInterruptedByImminent = false
+
+        breakTimerTask = Task { [weak self] in
+            for sec in stride(from: safeMinutes * 60, through: 1, by: -1) {
+                guard !Task.isCancelled else { return }
+                self?.activeBreakRemainingSec = sec
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            self?.activeBreakRemainingSec = nil
+            self?.activeBreakTotalMin = nil
+            await self?.notifier.postBreakCompleted(durationMin: safeMinutes)
+            await self?.refreshQueue()
+        }
+    }
+
+    func endVolunteerBreak() {
+        breakTimerTask?.cancel()
+        breakTimerTask = nil
+        activeBreakRemainingSec = nil
+        activeBreakTotalMin = nil
+        breakInterruptedByImminent = false
     }
 
     private func startAutoRefreshLoop() {

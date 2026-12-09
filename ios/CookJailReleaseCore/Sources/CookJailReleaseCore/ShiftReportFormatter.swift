@@ -67,6 +67,8 @@ public enum ShiftReportFormatter {
                     "\(st.recent1To7DaysCount) recent (1-7d), \(st.longTermOver7DaysCount) long-term (>7d)"
             )
         }
+        let ba = st.breakAdvisory
+        lines.append("BREAK WINDOW: \(ba.headline) (\(ba.evidenceSummary))")
 
         let imminentBookings = snapshot.records
             .filter { $0.category == .imminent }

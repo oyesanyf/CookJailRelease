@@ -1,5 +1,6 @@
 package org.chicago.cookjailrelease.analytics
 
+import org.chicago.cookjailrelease.model.BreakWindowStatus
 import org.chicago.cookjailrelease.model.DetaineeRecord
 import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.ObservationRecord
@@ -206,5 +207,89 @@ class QueueAnalyticsEngineTest {
         // Dropped 4 people over 30m10s (~ -7.95 people/hr)
         assertNotNull(ql.trendPerHour)
         assertTrue(ql.trendPerHour!! < -7.0)
+    }
+
+    @Test
+    fun breakAdvisor_detectsQueueClear_verifiedPause_elapsedWaitTightening_andStayPosted() {
+        val t0 = 1_700_000_000_000L
+        val t20m = t0 + 20L * 60_000L
+        val t95m = t0 + 95L * 60_000L
+        val t100m = t0 + 100L * 60_000L
+
+        // 1. Poll 1 (cold start): 2 early-stage Reviewing detainees + 1 pre-existing Discharged row
+        //    Already-discharged row on cold start must NOT inflate releasesLastHour!
+        val poll1 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261209001", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261209002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261209099", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0)
+            ),
+            existingObservations = emptyMap(),
+            nowMs = t0
+        )
+        assertEquals(0, poll1.statistics.releasesLastHour)
+        assertEquals(BreakWindowStatus.PAUSE_RECOMMENDED_BREAK, poll1.statistics.breakAdvisory.status)
+        assertTrue(poll1.statistics.breakAdvisory.isPauseDetected)
+        assertEquals(false, poll1.statistics.breakAdvisory.isVerifiedByShiftHistory)
+        assertTrue(poll1.statistics.breakAdvisory.recommendedBreakMaxMinutes <= 25)
+
+        // 2. Poll 2 (+20m, same unchanged board): confirmed pause with verified shift history
+        val poll2 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261209001", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261209002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261209099", DischargeCategory.DISCHARGED, "Discharged", 100, 0..0, 0)
+            ),
+            existingObservations = poll1.updatedObservations,
+            nowMs = t20m,
+            existingQueueHistory = poll1.updatedQueueHistory
+        )
+        val ba2 = poll2.statistics.breakAdvisory
+        assertEquals(BreakWindowStatus.PAUSE_RECOMMENDED_BREAK, ba2.status)
+        assertTrue(ba2.isVerifiedByShiftHistory)
+        assertEquals(20, ba2.monitoringSpanMinutes)
+        assertEquals(20, ba2.minutesSinceLastBoardActivity)
+        assertEquals(100, ba2.nearestExpectedExitMinutes) // 120 - 20m elapsed
+        assertEquals(45, ba2.recommendedBreakMaxMinutes)
+
+        // 3. Poll 3 (+95m elapsed on same Reviewing detainees): adjusted remaining drops to 25m -> SHORT_ROTATION_ONLY
+        val poll3 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261209001", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0),
+                makeRecord("20261209002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0)
+            ),
+            existingObservations = poll2.updatedObservations,
+            nowMs = t95m,
+            existingQueueHistory = poll2.updatedQueueHistory
+        )
+        val ba3 = poll3.statistics.breakAdvisory
+        assertEquals(BreakWindowStatus.SHORT_ROTATION_ONLY, ba3.status)
+        assertEquals(25, ba3.nearestExpectedExitMinutes)
+
+        // 4. Poll 4 (+100m): #001 flips to Being Discharged -> STAY_POSTED_ACTIVE_EXITS immediately
+        val poll4 = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20261209001", DischargeCategory.IMMINENT, "Being Discharged", 100, 5..30, 0),
+                makeRecord("20261209002", DischargeCategory.ACTIVE_PROCESSING, "Reviewing for Discharge", 0, 120..300, 0)
+            ),
+            existingObservations = poll3.updatedObservations,
+            nowMs = t100m,
+            existingQueueHistory = poll3.updatedQueueHistory
+        )
+        assertEquals(BreakWindowStatus.STAY_POSTED_ACTIVE_EXITS, poll4.statistics.breakAdvisory.status)
+        assertEquals(0, poll4.statistics.breakAdvisory.recommendedBreakMaxMinutes)
+
+        // 5. Queue Clear (only NO GO hold left) -> EXTENDED_BREAK_QUEUE_CLEAR (30-60 min)
+        val pollClear = engine.recordAndCompute(
+            currentRecords = listOf(
+                makeRecord("20250604160", DischargeCategory.NO_GO_HOLD, "NO GO - Other Case", 0, 0..0, 550)
+            ),
+            existingObservations = poll4.updatedObservations,
+            nowMs = t100m + 10L * 60_000L,
+            existingQueueHistory = poll4.updatedQueueHistory
+        )
+        assertEquals(BreakWindowStatus.EXTENDED_BREAK_QUEUE_CLEAR, pollClear.statistics.breakAdvisory.status)
+        assertEquals(30, pollClear.statistics.breakAdvisory.recommendedBreakMinMinutes)
+        assertEquals(60, pollClear.statistics.breakAdvisory.recommendedBreakMaxMinutes)
     }
 }

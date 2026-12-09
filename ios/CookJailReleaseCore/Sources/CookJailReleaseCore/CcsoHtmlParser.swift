@@ -49,6 +49,45 @@ public struct CcsoHtmlParser: Sendable {
 
     public init() {}
 
+    public func hasDischargeTable(html: String) -> Bool {
+        extractFirstTagBody(named: "tbody", in: html) != nil
+    }
+
+    public func extractEmbeddedDischargeIframeUrl(html: String, pageUrl: String) -> String? {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"<iframe\b([^>]*)>"#,
+            options: [.caseInsensitive, .dotMatchesLineSeparators]
+        ) else {
+            return nil
+        }
+        let ns = html as NSString
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        var firstCandidate: String?
+        var dischargeCandidate: String?
+
+        for match in matches where match.numberOfRanges >= 2 {
+            let attrs = ns.substring(with: match.range(at: 1))
+            guard let rawSrc = firstCapture(pattern: #"src\s*=\s*["']([^"']+)["']"#, in: attrs)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                !rawSrc.isEmpty else {
+                continue
+            }
+            if firstCandidate == nil {
+                firstCandidate = rawSrc
+            }
+            if attrs.lowercased().contains("discharge") || rawSrc.lowercased().contains("discharge") {
+                dischargeCandidate = rawSrc
+                break
+            }
+        }
+
+        guard let chosen = dischargeCandidate ?? firstCandidate else { return nil }
+        if let base = URL(string: pageUrl), let resolved = URL(string: chosen, relativeTo: base)?.absoluteString {
+            return resolved
+        }
+        return chosen
+    }
+
     public func parsePage(html: String, pageNumber: Int) -> ParsedPageResult {
         let headers = extractTableHeaders(from: html)
         let layout = resolveColumns(headers: headers)

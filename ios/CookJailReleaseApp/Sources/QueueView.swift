@@ -37,6 +37,28 @@ struct QueueView: View {
                     shiftDecisionBanner(snapshot: snapshot)
                     kpiStrip(snapshot: snapshot)
                     liveStatsLineCard(snapshot: snapshot)
+
+                    let breakAdvisory = snapshot.statistics.breakAdvisory
+                    let showBreakOnQueue = breakAdvisory.isPauseDetected ||
+                        viewModel.activeBreakRemainingSec != nil ||
+                        viewModel.breakInterruptedByImminent
+                    if showBreakOnQueue {
+                        let warningWatchBooking = snapshot.records.first(where: { rec in
+                            viewModel.watchedBookingNumbers.contains(rec.bookingNumber) &&
+                                rec.isActivelyReleasing &&
+                                (rec.category == .imminent || rec.progressPercent >= 50)
+                        })?.bookingNumber
+                        VolunteerBreakCardView(
+                            advisory: breakAdvisory,
+                            watchlistWarningBooking: warningWatchBooking,
+                            activeBreakRemainingSec: viewModel.activeBreakRemainingSec,
+                            breakInterruptedByImminent: viewModel.breakInterruptedByImminent,
+                            showDetailedMetrics: false,
+                            palette: palette,
+                            onStartBreak: { mins in viewModel.startVolunteerBreak(minutes: mins) },
+                            onEndBreak: { viewModel.endVolunteerBreak() }
+                        )
+                    }
                 } else if !viewModel.isLoading {
                     VStack(spacing: 10) {
                         Text("Unable to load discharge board yet.")

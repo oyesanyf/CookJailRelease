@@ -15,9 +15,11 @@ import org.chicago.cookjailrelease.model.ObservationRecord
 import org.chicago.cookjailrelease.model.QueueSample
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import java.io.IOException
+import java.net.URI
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 interface ObservationPersistence {
@@ -60,7 +62,7 @@ class InMemoryObservationPersistence : ObservationPersistence {
 
 class DischargeRepository(
     private val persistence: ObservationPersistence,
-    private val baseUrl: String = DEFAULT_BASE_URL,
+    private val baseUrl: String = OFFICIAL_PORTAL_URL,
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val parser: CcsoHtmlParser = CcsoHtmlParser(),
     private val analyticsEngine: QueueAnalyticsEngine = QueueAnalyticsEngine(),
@@ -72,12 +74,11 @@ class DischargeRepository(
     private val maxPagesCap: Int = 50
 ) {
     companion object {
-        const val DEFAULT_BASE_URL = "https://detaineedischargeex.ccsheriff.org"
         const val OFFICIAL_PORTAL_URL = "https://iic.ccsheriff.org/DetaineeDischarge"
         const val OFFICIAL_LOCATOR_URL = "https://iic.ccsheriff.org/IndividualInCustodyLocator"
         const val OFFICIAL_PRIVACY_URL = "https://cookcountysheriffil.gov/privacy-policy/"
         private const val USER_AGENT =
-            "CookCountyReleaseMonitor/1.0 (Android; Independent Community Support Tool)"
+            "CookCountyReleaseMonitor/1.1 (Android; Independent Community Support Tool)"
 
         fun defaultHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
@@ -88,7 +89,37 @@ class DischargeRepository(
                 .followRedirects(true)
                 .build()
         }
+
+        internal fun isAllowedIframeTarget(portalUrl: String, iframeUrl: String): Boolean {
+            val portalUri = runCatching { URI(portalUrl) }.getOrNull() ?: return false
+            val iframeUri = runCatching { URI(iframeUrl) }.getOrNull() ?: return false
+            val portalHost = portalUri.host?.lowercase(Locale.US) ?: return false
+            val iframeHost = iframeUri.host?.lowercase(Locale.US) ?: return false
+            val iframeScheme = iframeUri.scheme?.lowercase(Locale.US) ?: return false
+
+            val isCcsoPortal = portalHost == "ccsheriff.org" || portalHost.endsWith(".ccsheriff.org")
+            if (isCcsoPortal) {
+                return iframeScheme == "https" &&
+                    (iframeHost == "ccsheriff.org" || iframeHost.endsWith(".ccsheriff.org"))
+            }
+
+            if (iframeScheme != "http" && iframeScheme != "https") return false
+            if (iframeHost == portalHost) return true
+            val loopbackHosts = setOf("localhost", "127.0.0.1", "::1")
+            if (portalHost in loopbackHosts && iframeHost in loopbackHosts) return true
+            if (portalHost.endsWith(".ccsheriff.local") && iframeHost.endsWith(".ccsheriff.local")) return true
+            return false
+        }
     }
+
+    @Volatile
+    private var cachedGridBaseUrl: String? = null
+
+    private data class ResolvedBoardEntry(
+        val gridBaseUrl: String,
+        val page1Html: String,
+        val refererUrl: String?
+    )
 
     fun getLastCachedSnapshot(): QueueSnapshot? {
         return persistence.loadCachedSnapshot()?.copy(isFromOfflineCache = true)
@@ -97,12 +128,10 @@ class DischargeRepository(
     suspend fun fetchFullQueueSnapshot(): Result<QueueSnapshot> {
         val startedMs = clock.millis()
         return try {
-            val normalizedBase = baseUrl.trimEnd('/')
-
-            // 1. Fetch Page 1 (full page to read official server clock + exact total pages)
-            val page1Html = fetchHtml("$normalizedBase/", isXhrPartial = false)
+            // 1. Resolve official portal URL (direct board or validated embedded iframe) + Page 1 HTML
+            val entry = resolveBoardEntry()
             val page1Parsed = withContext(computeDispatcher) {
-                parser.parsePage(page1Html, pageNumber = 1)
+                parser.parsePage(entry.page1Html, pageNumber = 1)
             }
 
             val pagesMap = linkedMapOf<Int, ParsedPageResult>()
@@ -119,7 +148,12 @@ class DischargeRepository(
                     batchRange.map { pageNum ->
                         async(ioDispatcher) {
                             semaphore.withPermit {
-                                val html = fetchHtml("$normalizedBase/?page=$pageNum", isXhrPartial = true)
+                                val pageUrl = buildGridPageUrl(entry.gridBaseUrl, pageNum)
+                                val html = fetchHtml(
+                                    url = pageUrl,
+                                    isXhrPartial = true,
+                                    referer = entry.refererUrl
+                                )
                                 withContext(computeDispatcher) {
                                     parser.parsePage(html, pageNumber = pageNum)
                                 }
@@ -189,7 +223,80 @@ class DischargeRepository(
         }
     }
 
-    private suspend fun fetchHtml(url: String, isXhrPartial: Boolean): String =
+    private suspend fun resolveBoardEntry(): ResolvedBoardEntry {
+        val cached = cachedGridBaseUrl
+        if (cached != null) {
+            try {
+                val cachedHtml = fetchHtml(
+                    url = buildGridPageUrl(cached, pageNum = 1),
+                    isXhrPartial = false,
+                    referer = baseUrl
+                )
+                if (parser.hasDischargeTable(cachedHtml)) {
+                    return ResolvedBoardEntry(
+                        gridBaseUrl = cached,
+                        page1Html = cachedHtml,
+                        refererUrl = baseUrl
+                    )
+                }
+            } catch (_: Exception) {
+                // Fall through and re-discover from the official portal page
+            }
+            cachedGridBaseUrl = null
+        }
+
+        val portalHtml = fetchHtml(url = baseUrl, isXhrPartial = false, referer = null)
+        if (parser.hasDischargeTable(portalHtml)) {
+            return ResolvedBoardEntry(
+                gridBaseUrl = baseUrl.trimEnd('/'),
+                page1Html = portalHtml,
+                refererUrl = null
+            )
+        }
+
+        val iframeUrl = parser.extractEmbeddedDischargeIframeUrl(portalHtml, pageUrl = baseUrl)
+            ?: throw IOException("No discharge table or embedded board iframe found at $baseUrl")
+
+        if (!isAllowedIframeTarget(portalUrl = baseUrl, iframeUrl = iframeUrl)) {
+            throw IOException("Blocked untrusted discharge iframe URL: $iframeUrl")
+        }
+
+        val resolvedBase = iframeUrl.trimEnd('/')
+        val page1Html = fetchHtml(
+            url = buildGridPageUrl(resolvedBase, pageNum = 1),
+            isXhrPartial = false,
+            referer = baseUrl
+        )
+        if (!parser.hasDischargeTable(page1Html)) {
+            throw IOException("Embedded discharge board at $resolvedBase did not return a discharge table")
+        }
+
+        cachedGridBaseUrl = resolvedBase
+        return ResolvedBoardEntry(
+            gridBaseUrl = resolvedBase,
+            page1Html = page1Html,
+            refererUrl = baseUrl
+        )
+    }
+
+    private fun buildGridPageUrl(gridBase: String, pageNum: Int): String {
+        val trimmed = gridBase.trimEnd('/')
+        val hasPath = runCatching { !URI(trimmed).rawPath.isNullOrEmpty() }.getOrDefault(false)
+        if (pageNum <= 1) {
+            return if (hasPath) trimmed else "$trimmed/"
+        }
+        return when {
+            trimmed.contains("?") -> "$trimmed&page=$pageNum"
+            hasPath -> "$trimmed?page=$pageNum"
+            else -> "$trimmed/?page=$pageNum"
+        }
+    }
+
+    private suspend fun fetchHtml(
+        url: String,
+        isXhrPartial: Boolean,
+        referer: String?
+    ): String =
         withContext(ioDispatcher) {
             val builder = Request.Builder()
                 .url(url)
@@ -197,8 +304,12 @@ class DischargeRepository(
                 .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
 
+            if (!referer.isNullOrBlank()) {
+                builder.header("Referer", referer)
+            }
+
             if (isXhrPartial) {
-                // NonFactors.Mvc.Grid returns a 4.8 KB partial grid instead of the 13 KB full layout
+                // NonFactors.Mvc.Grid returns a ~4.8 KB partial grid instead of the ~13 KB full layout
                 builder.header("X-Requested-With", "XMLHttpRequest")
             }
 

@@ -308,10 +308,7 @@ fun ShiftAndInfoScreen(
                     )
                     HorizontalDivider()
                     TextButton(onClick = { onOpenUrl(DischargeRepository.OFFICIAL_PORTAL_URL) }) {
-                        Text("Official CCSO Discharge Portal (iic.ccsheriff.org)")
-                    }
-                    TextButton(onClick = { onOpenUrl(DischargeRepository.DEFAULT_BASE_URL) }) {
-                        Text("Direct CCSO Discharge Board (detaineedischargeex.ccsheriff.org)")
+                        Text("Official CCSO Discharge Portal (iic.ccsheriff.org/DetaineeDischarge)")
                     }
                     TextButton(onClick = { onOpenUrl(DischargeRepository.OFFICIAL_LOCATOR_URL) }) {
                         Text("Cook County Individual in Custody Locator")

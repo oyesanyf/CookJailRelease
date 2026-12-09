@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import org.chicago.cookjailrelease.model.DischargeCategory
 import org.chicago.cookjailrelease.model.QueueLengthStats
 import org.chicago.cookjailrelease.model.QueueSnapshot
 import org.chicago.cookjailrelease.ui.theme.LocalStatusPalette
@@ -48,6 +49,8 @@ import kotlin.math.abs
 @Composable
 fun StatisticsScreen(
     state: DischargeUiState,
+    onStartBreak: (Int) -> Unit,
+    onEndBreak: () -> Unit,
     onShareShiftReport: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -78,6 +81,24 @@ fun StatisticsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "volunteer_break_advisor_card") {
+            val watchedSet = state.watchlist.map { it.bookingNumber }.toSet()
+            val warningWatchBooking = snapshot.records.firstOrNull { rec ->
+                rec.bookingNumber in watchedSet &&
+                    rec.isActivelyReleasing &&
+                    (rec.category == DischargeCategory.IMMINENT || rec.progressPercent >= 50)
+            }?.bookingNumber
+            VolunteerBreakCard(
+                advisory = stats.breakAdvisory,
+                watchlistWarningBooking = warningWatchBooking,
+                activeBreakRemainingSec = state.activeBreakRemainingSec,
+                breakInterruptedByImminent = state.breakInterruptedByImminent,
+                showDetailedMetrics = true,
+                onStartBreak = onStartBreak,
+                onEndBreak = onEndBreak
+            )
+        }
+
         item(key = "queue_length_trend_card") {
             QueueLengthTrendCard(
                 ql = stats.queueLengthStats,
