@@ -43,6 +43,9 @@ fun VolunteerBreakCard(
     activeBreakRemainingSec: Int?,
     breakInterruptedByImminent: Boolean,
     showDetailedMetrics: Boolean,
+    isMeshActive: Boolean = false,
+    breakPostedToMesh: Boolean = false,
+    activeBreakReturnTimeLabel: String? = null,
     onStartBreak: (Int) -> Unit,
     onEndBreak: () -> Unit,
     modifier: Modifier = Modifier
@@ -177,6 +180,18 @@ fun VolunteerBreakCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = accentFg.copy(alpha = 0.8f)
                 )
+                Text(
+                    text = if (breakPostedToMesh) {
+                        val backSuffix = activeBreakReturnTimeLabel?.let { " (back ~$it)" }.orEmpty()
+                        "Posted to Nearby Bluetooth Chat$backSuffix — ending your break will also notify teammates."
+                    } else if (isMeshActive) {
+                        "Nearby Bluetooth Chat is ON — ending your break will notify nearby volunteers."
+                    } else {
+                        "Tip: Turn on Nearby Bluetooth Chat to automatically post break updates to nearby volunteers."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentFg.copy(alpha = 0.85f)
+                )
                 OutlinedButton(
                     onClick = onEndBreak,
                     border = BorderStroke(1.dp, accentFg.copy(alpha = 0.6f)),
@@ -288,6 +303,19 @@ fun VolunteerBreakCard(
                                 }
                             }
                         }
+                        Text(
+                            text = if (isMeshActive) {
+                                "Nearby Bluetooth Chat is ON — starting a break automatically posts a coverage message to nearby volunteers."
+                            } else {
+                                "Turn on Nearby Bluetooth Chat to automatically announce breaks to nearby volunteers."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (advisory.isPauseDetected) {
+                                accentFg.copy(alpha = 0.82f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
                     }
                 }
             }

@@ -20,6 +20,8 @@ final class DischargeViewModel: ObservableObject {
     @Published var notificationsAuthorized = false
     @Published var activeBreakRemainingSec: Int?
     @Published var activeBreakTotalMin: Int?
+    @Published var activeBreakReturnTimeLabel: String?
+    @Published var breakPostedToMesh = false
     @Published var breakInterruptedByImminent = false
     @Published var meshState: MeshUiSnapshot
     @Published var isSnapshotFromMeshRelay = false
@@ -157,7 +159,12 @@ final class DischargeViewModel: ObservableObject {
                 breakTimerTask?.cancel()
                 breakTimerTask = nil
                 activeBreakRemainingSec = nil
+                activeBreakReturnTimeLabel = nil
+                breakPostedToMesh = false
                 breakInterruptedByImminent = true
+                meshManager.sendShiftMessage(
+                    MeshBreakAnnouncement.interrupted(imminentCount: fresh.statistics.imminentCount)
+                )
                 await notifier.postBreakInterrupted(imminentCount: fresh.statistics.imminentCount)
             }
             snapshot = fresh
@@ -283,10 +290,25 @@ final class DischargeViewModel: ObservableObject {
             Task { await requestNotificationPermission() }
         }
 
+        let returnEpochMs = Int64(Date().timeIntervalSince1970 * 1000.0) + Int64(safeMinutes) * 60_000
+        let returnTimeLabel = ShiftReportFormatter.formatShortClockTime(epochMs: returnEpochMs)
+
         breakTimerTask?.cancel()
         activeBreakTotalMin = safeMinutes
         activeBreakRemainingSec = safeMinutes * 60
+        activeBreakReturnTimeLabel = returnTimeLabel
+        breakPostedToMesh = false
         breakInterruptedByImminent = false
+
+        meshManager.sendShiftMessage(
+            MeshBreakAnnouncement.started(durationMin: safeMinutes, returnTimeLabel: returnTimeLabel)
+        ) { [weak self] in
+            Task { @MainActor [weak self] in
+                if self?.activeBreakRemainingSec != nil {
+                    self?.breakPostedToMesh = true
+                }
+            }
+        }
 
         breakTimerTask = Task { [weak self] in
             for sec in stride(from: safeMinutes * 60, through: 1, by: -1) {
@@ -297,17 +319,26 @@ final class DischargeViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.activeBreakRemainingSec = nil
             self?.activeBreakTotalMin = nil
+            self?.activeBreakReturnTimeLabel = nil
+            self?.breakPostedToMesh = false
+            self?.meshManager.sendShiftMessage(MeshBreakAnnouncement.completed(durationMin: safeMinutes))
             await self?.notifier.postBreakCompleted(durationMin: safeMinutes)
             await self?.refreshQueue()
         }
     }
 
     func endVolunteerBreak() {
+        let wasOnBreakOrInterrupted = activeBreakRemainingSec != nil || breakInterruptedByImminent
         breakTimerTask?.cancel()
         breakTimerTask = nil
         activeBreakRemainingSec = nil
         activeBreakTotalMin = nil
+        activeBreakReturnTimeLabel = nil
+        breakPostedToMesh = false
         breakInterruptedByImminent = false
+        if wasOnBreakOrInterrupted {
+            meshManager.sendShiftMessage(MeshBreakAnnouncement.returned())
+        }
     }
 
     func setMeshEnabled(_ enabled: Bool) {
@@ -315,6 +346,19 @@ final class DischargeViewModel: ObservableObject {
             meshManager.startMesh()
             if let snap = snapshot, !snap.isFromOfflineCache {
                 meshManager.broadcastPublicBoardSnapshot(snap, force: true)
+            }
+            if let remainingSec = activeBreakRemainingSec, !breakPostedToMesh {
+                let minsLeft = min(max((remainingSec + 59) / 60, 5), 60)
+                let label = activeBreakReturnTimeLabel
+                meshManager.sendShiftMessage(
+                    MeshBreakAnnouncement.started(durationMin: minsLeft, returnTimeLabel: label)
+                ) { [weak self] in
+                    Task { @MainActor [weak self] in
+                        if self?.activeBreakRemainingSec != nil {
+                            self?.breakPostedToMesh = true
+                        }
+                    }
+                }
             }
         } else {
             meshManager.stopMesh()

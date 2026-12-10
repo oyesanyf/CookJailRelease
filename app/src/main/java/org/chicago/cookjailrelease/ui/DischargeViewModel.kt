@@ -15,6 +15,7 @@ import org.chicago.cookjailrelease.data.ObservationFileStore
 import org.chicago.cookjailrelease.data.PreferencesStore
 import org.chicago.cookjailrelease.data.WatchlistStore
 import org.chicago.cookjailrelease.mesh.BleMeshService
+import org.chicago.cookjailrelease.mesh.MeshBreakAnnouncement
 import org.chicago.cookjailrelease.mesh.MeshUiSnapshot
 import org.chicago.cookjailrelease.mesh.VolunteerShiftBeacon
 import org.chicago.cookjailrelease.model.AppPreferences
@@ -39,6 +40,8 @@ data class DischargeUiState(
     val trackedObservationsCount: Int = 0,
     val activeBreakRemainingSec: Int? = null,
     val activeBreakTotalMin: Int? = null,
+    val activeBreakReturnTimeLabel: String? = null,
+    val breakPostedToMesh: Boolean = false,
     val breakInterruptedByImminent: Boolean = false,
     val mesh: MeshUiSnapshot = MeshUiSnapshot(),
     val isSnapshotFromMeshRelay: Boolean = false
@@ -113,6 +116,9 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
                     breakTimerJob?.cancel()
                     breakTimerJob = null
                     notifier.notifyBreakInterrupted(freshSnapshot.statistics.imminentCount)
+                    meshService.sendShiftMessage(
+                        MeshBreakAnnouncement.interrupted(freshSnapshot.statistics.imminentCount)
+                    )
                 }
                 notifier.dispatchAlertsForSnapshot(
                     previousSnapshot = previousSnapshot,
@@ -248,11 +254,23 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
             setNotifyImminentReleases(true)
         }
 
+        val returnTimeLabel = ShiftReportFormatter.formatShortClockTime(
+            System.currentTimeMillis() + safeMinutes * 60_000L
+        )
+        val postedToMesh = meshService.sendShiftMessage(
+            MeshBreakAnnouncement.started(
+                durationMin = safeMinutes,
+                returnTimeLabel = returnTimeLabel
+            )
+        )
+
         breakTimerJob?.cancel()
         _uiState.update {
             it.copy(
                 activeBreakTotalMin = safeMinutes,
                 activeBreakRemainingSec = safeMinutes * 60,
+                activeBreakReturnTimeLabel = returnTimeLabel,
+                breakPostedToMesh = postedToMesh,
                 breakInterruptedByImminent = false
             )
         }
@@ -264,23 +282,33 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     activeBreakRemainingSec = null,
-                    activeBreakTotalMin = null
+                    activeBreakTotalMin = null,
+                    activeBreakReturnTimeLabel = null,
+                    breakPostedToMesh = false
                 )
             }
+            meshService.sendShiftMessage(MeshBreakAnnouncement.completed(safeMinutes))
             notifier.notifyBreakCompleted(safeMinutes)
             refreshQueue()
         }
     }
 
     fun endVolunteerBreak() {
+        val cur = _uiState.value
+        val wasOnBreakOrInterrupted = cur.activeBreakRemainingSec != null || cur.breakInterruptedByImminent
         breakTimerJob?.cancel()
         breakTimerJob = null
         _uiState.update {
             it.copy(
                 activeBreakRemainingSec = null,
                 activeBreakTotalMin = null,
+                activeBreakReturnTimeLabel = null,
+                breakPostedToMesh = false,
                 breakInterruptedByImminent = false
             )
+        }
+        if (wasOnBreakOrInterrupted) {
+            meshService.sendShiftMessage(MeshBreakAnnouncement.returned())
         }
     }
 
@@ -289,9 +317,23 @@ class DischargeViewModel(application: Application) : AndroidViewModel(applicatio
     fun setMeshEnabled(enabled: Boolean) {
         if (enabled) {
             meshService.startMesh()
-            _uiState.value.snapshot?.let { snap ->
+            val cur = _uiState.value
+            cur.snapshot?.let { snap ->
                 if (!snap.isFromOfflineCache) {
                     meshService.broadcastPublicBoardSnapshot(snap, force = true)
+                }
+            }
+            val remainingSec = cur.activeBreakRemainingSec
+            if (remainingSec != null && !cur.breakPostedToMesh) {
+                val minsLeft = ((remainingSec + 59) / 60).coerceIn(5, 60)
+                val posted = meshService.sendShiftMessage(
+                    MeshBreakAnnouncement.started(
+                        durationMin = minsLeft,
+                        returnTimeLabel = cur.activeBreakReturnTimeLabel
+                    )
+                )
+                if (posted) {
+                    _uiState.update { it.copy(breakPostedToMesh = true) }
                 }
             }
         } else {

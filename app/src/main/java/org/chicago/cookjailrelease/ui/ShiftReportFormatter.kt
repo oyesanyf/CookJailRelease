@@ -12,6 +12,11 @@ import java.util.Locale
 object ShiftReportFormatter {
     private val chicagoZone = ZoneId.of("America/Chicago")
     private val timeFmt = DateTimeFormatter.ofPattern("MMM d, h:mm a z", Locale.US)
+    private val shortClockFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+
+    fun formatShortClockTime(epochMs: Long): String {
+        return Instant.ofEpochMilli(epochMs).atZone(chicagoZone).format(shortClockFmt)
+    }
 
     fun formatShiftHandoffReport(
         snapshot: QueueSnapshot,

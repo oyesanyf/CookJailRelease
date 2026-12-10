@@ -30,6 +30,35 @@ public enum VolunteerShiftBeacon: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Automated Division 5 break announcements posted to Nearby Bluetooth Chat when a volunteer
+/// starts, finishes, cancels, or is called back early from a guarded break.
+/// Strictly public shift coordination text; never contains private watchlists or notes.
+public enum MeshBreakAnnouncement {
+    public static func started(durationMin: Int, returnTimeLabel: String? = nil) -> String {
+        let safeMin = min(max(durationMin, 5), 60)
+        let cleanReturn = returnTimeLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cleanReturn.isEmpty {
+            return "[Div5] Taking a \(safeMin)-min break (back ~\(cleanReturn)). Guarded exit alerts ON — can someone cover Div 5?"
+        }
+        return "[Div5] Taking a \(safeMin)-min break. Guarded exit alerts ON — can someone cover Div 5?"
+    }
+
+    public static func returned() -> String {
+        "[Div5] Back at Division 5 from break."
+    }
+
+    public static func completed(durationMin: Int) -> String {
+        let safeMin = min(max(durationMin, 5), 60)
+        return "[Div5] \(safeMin)-min break finished — heading back to Division 5."
+    }
+
+    public static func interrupted(imminentCount: Int) -> String {
+        let count = max(imminentCount, 1)
+        let suffix = count == 1 ? "" : "s"
+        return "[Div5] Break cut short — \(count) imminent release\(suffix) posted! Heading back to Division 5."
+    }
+}
+
 public struct MeshPeer: Identifiable, Equatable, Sendable {
     public var id: String { peerIdHex }
     public let peerIdHex: String

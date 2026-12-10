@@ -94,6 +94,9 @@ fun StatisticsScreen(
                 activeBreakRemainingSec = state.activeBreakRemainingSec,
                 breakInterruptedByImminent = state.breakInterruptedByImminent,
                 showDetailedMetrics = true,
+                isMeshActive = state.mesh.transportState == org.chicago.cookjailrelease.mesh.MeshTransportState.ACTIVE,
+                breakPostedToMesh = state.breakPostedToMesh,
+                activeBreakReturnTimeLabel = state.activeBreakReturnTimeLabel,
                 onStartBreak = onStartBreak,
                 onEndBreak = onEndBreak
             )

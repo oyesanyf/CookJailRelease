@@ -14,6 +14,15 @@ public enum ShiftReportFormatter {
         return makeFormatter().string(from: date)
     }
 
+    public static func formatShortClockTime(epochMs: Int64) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = CcsoHtmlParser.chicagoTimeZone
+        df.dateFormat = "h:mm a"
+        let date = Date(timeIntervalSince1970: Double(epochMs) / 1000.0)
+        return df.string(from: date)
+    }
+
     public static func formatShiftHandoffReport(
         snapshot: QueueSnapshot,
         watchlist: [WatchlistEntry]

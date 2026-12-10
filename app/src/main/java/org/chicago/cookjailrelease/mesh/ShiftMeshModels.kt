@@ -25,6 +25,36 @@ enum class VolunteerShiftBeacon(val label: String, val wireText: String) {
     IMMINENT_OUTSIDE("Watching Imminent Exits", "[Div5] Active exits coming out now — volunteers standing by at the door.")
 }
 
+/**
+ * Automated Division 5 break announcements posted to Nearby Bluetooth Chat when a volunteer
+ * starts, finishes, cancels, or is called back early from a guarded break.
+ * Strictly public shift coordination text; never contains private watchlists or notes.
+ */
+object MeshBreakAnnouncement {
+    fun started(durationMin: Int, returnTimeLabel: String? = null): String {
+        val safeMin = durationMin.coerceIn(5, 60)
+        val cleanReturn = returnTimeLabel?.trim().orEmpty()
+        return if (cleanReturn.isNotEmpty()) {
+            "[Div5] Taking a ${safeMin}-min break (back ~$cleanReturn). Guarded exit alerts ON — can someone cover Div 5?"
+        } else {
+            "[Div5] Taking a ${safeMin}-min break. Guarded exit alerts ON — can someone cover Div 5?"
+        }
+    }
+
+    fun returned(): String = "[Div5] Back at Division 5 from break."
+
+    fun completed(durationMin: Int): String {
+        val safeMin = durationMin.coerceIn(5, 60)
+        return "[Div5] ${safeMin}-min break finished — heading back to Division 5."
+    }
+
+    fun interrupted(imminentCount: Int): String {
+        val count = imminentCount.coerceAtLeast(1)
+        val suffix = if (count == 1) "" else "s"
+        return "[Div5] Break cut short — $count imminent release$suffix posted! Heading back to Division 5."
+    }
+}
+
 data class MeshPeer(
     val peerIdHex: String,
     val handle: String,

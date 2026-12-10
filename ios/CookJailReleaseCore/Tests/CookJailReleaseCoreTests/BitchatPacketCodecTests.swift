@@ -148,4 +148,34 @@ final class BitchatPacketCodecTests: XCTestCase {
         XCTAssertNil(BitchatPacketCodec.decode(Data(repeating: 0x00, count: 5)))
         XCTAssertNil(BitchatPacketCodec.decode(Data(repeating: 0xFF, count: 30)))
     }
+
+    func testMeshBreakAnnouncementsFitInSingleBleFrameAndFormatCleanly() {
+        let started = MeshBreakAnnouncement.started(durationMin: 20, returnTimeLabel: "7:30 AM")
+        let returned = MeshBreakAnnouncement.returned()
+        let completed = MeshBreakAnnouncement.completed(durationMin: 20)
+        let interrupted = MeshBreakAnnouncement.interrupted(imminentCount: 2)
+
+        XCTAssertTrue(started.contains("20-min break"))
+        XCTAssertTrue(started.contains("7:30 AM"))
+        XCTAssertTrue(returned.contains("Back at Division 5"))
+        XCTAssertTrue(completed.contains("20-min break finished"))
+        XCTAssertTrue(interrupted.contains("2 imminent releases"))
+
+        let senderId = BitchatWireSpec.generateEphemeralSenderId()
+        for msg in [started, returned, completed, interrupted] {
+            XCTAssertLessThanOrEqual(msg.count, BitchatWireSpec.maxUserMessageChars)
+            let pkt = BitchatPacket(
+                type: BitchatWireSpec.typeMessage,
+                ttl: BitchatWireSpec.defaultTtl,
+                timestampMs: 1_765_287_200_000,
+                senderId: senderId,
+                payload: Data(msg.utf8)
+            )
+            let frames = BitchatPacketCodec.splitIntoFrames(pkt)
+            XCTAssertEqual(frames.count, 1, "Break announcement should fit in 1 BLE frame: \(msg)")
+            let decoded = BitchatPacketCodec.decode(frames[0])
+            XCTAssertNotNil(decoded)
+            XCTAssertEqual(String(data: decoded?.payload ?? Data(), encoding: .utf8), msg)
+        }
+    }
 }

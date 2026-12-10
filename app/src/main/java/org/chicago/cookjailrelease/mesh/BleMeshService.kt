@@ -212,10 +212,10 @@ class BleMeshService(private val context: Context) {
         }
     }
 
-    fun sendShiftMessage(rawText: String) {
-        if (_state.value.transportState != MeshTransportState.ACTIVE) return
+    fun sendShiftMessage(rawText: String): Boolean {
+        if (_state.value.transportState != MeshTransportState.ACTIVE) return false
         val clean = BitchatWireSpec.sanitizeUserMessage(rawText)
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) return false
 
         val nowMs = System.currentTimeMillis()
         val packet = BitchatPacket(
@@ -238,6 +238,7 @@ class BleMeshService(private val context: Context) {
             )
         )
         scope.launch { broadcastPacket(packet) }
+        return true
     }
 
     fun broadcastPublicBoardSnapshot(snapshot: QueueSnapshot, force: Boolean = false) {

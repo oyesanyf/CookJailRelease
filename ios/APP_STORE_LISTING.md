@@ -17,9 +17,9 @@ swift test
 
 ### Install Prebuilt `.ipa` on iPhone (Windows or Mac — Free via Sideloadly / AltStore)
 
-A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.2.0-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
+A prebuilt unsigned `arm64` `.ipa` (`CookCountyReleaseMonitor-v1.2.1-unsigned.ipa`) is built on macOS in `iOS CI` and published on the [GitHub Releases](https://github.com/oyesanyf/CookJailRelease/releases/latest) page:
 
-1. Download `CookCountyReleaseMonitor-v1.2.0-unsigned.ipa` on your Windows PC or Mac.
+1. Download `CookCountyReleaseMonitor-v1.2.1-unsigned.ipa` on your Windows PC or Mac.
 2. Install [Sideloadly](https://sideloadly.io/) (or [AltStore](https://altstore.io/)).
 3. Plug in your iPhone via USB, unlock it, and tap **Trust This Computer**.
 4. Drop the `.ipa` into Sideloadly, sign in with your free Apple ID, and click **Start**.

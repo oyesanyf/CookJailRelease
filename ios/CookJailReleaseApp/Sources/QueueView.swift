@@ -55,6 +55,9 @@ struct QueueView: View {
                             activeBreakRemainingSec: viewModel.activeBreakRemainingSec,
                             breakInterruptedByImminent: viewModel.breakInterruptedByImminent,
                             showDetailedMetrics: false,
+                            isMeshActive: viewModel.meshState.transportState == .active,
+                            breakPostedToMesh: viewModel.breakPostedToMesh,
+                            activeBreakReturnTimeLabel: viewModel.activeBreakReturnTimeLabel,
                             palette: palette,
                             onStartBreak: { mins in viewModel.startVolunteerBreak(minutes: mins) },
                             onEndBreak: { viewModel.endVolunteerBreak() }

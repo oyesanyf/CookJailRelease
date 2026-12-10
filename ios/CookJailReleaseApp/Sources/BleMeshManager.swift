@@ -148,7 +148,7 @@ final class BleMeshManager: NSObject {
         }
     }
 
-    func sendShiftMessage(_ rawText: String) {
+    func sendShiftMessage(_ rawText: String, onPosted: (() -> Void)? = nil) {
         bleQueue.async { [weak self] in
             guard let self, self.isRunning else { return }
             let clean = BitchatWireSpec.sanitizeUserMessage(rawText)
@@ -176,6 +176,11 @@ final class BleMeshManager: NSObject {
             )
             self.appendMessageLocked(msg)
             self.broadcastPacketLocked(packet)
+            if let onPosted {
+                DispatchQueue.main.async {
+                    onPosted()
+                }
+            }
         }
     }
 

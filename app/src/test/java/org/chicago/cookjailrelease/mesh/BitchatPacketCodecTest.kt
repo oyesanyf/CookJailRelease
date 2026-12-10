@@ -146,4 +146,35 @@ class BitchatPacketCodecTest {
         assertNull(BitchatPacketCodec.decode(ByteArray(5)))
         assertNull(BitchatPacketCodec.decode(ByteArray(30) { 0xFF.toByte() }))
     }
+
+    @Test
+    fun meshBreakAnnouncements_fitInSingleBleFrameAndFormatCleanly() {
+        val started = MeshBreakAnnouncement.started(durationMin = 20, returnTimeLabel = "7:30 AM")
+        val returned = MeshBreakAnnouncement.returned()
+        val completed = MeshBreakAnnouncement.completed(durationMin = 20)
+        val interrupted = MeshBreakAnnouncement.interrupted(imminentCount = 2)
+
+        assertTrue(started.contains("20-min break"))
+        assertTrue(started.contains("7:30 AM"))
+        assertTrue(returned.contains("Back at Division 5"))
+        assertTrue(completed.contains("20-min break finished"))
+        assertTrue(interrupted.contains("2 imminent releases"))
+
+        val senderId = BitchatWireSpec.generateEphemeralSenderId()
+        listOf(started, returned, completed, interrupted).forEach { msg ->
+            assertTrue(msg.length <= BitchatWireSpec.MAX_USER_MESSAGE_CHARS)
+            val pkt = BitchatPacket(
+                type = BitchatWireSpec.TYPE_MESSAGE,
+                ttl = BitchatWireSpec.DEFAULT_TTL,
+                timestampMs = 1_765_287_200_000L,
+                senderId = senderId,
+                payload = msg.toByteArray(StandardCharsets.UTF_8)
+            )
+            val frames = BitchatPacketCodec.splitIntoFrames(pkt)
+            assertEquals("Break announcement should fit in 1 BLE frame: $msg", 1, frames.size)
+            val decoded = BitchatPacketCodec.decode(frames.first())
+            assertNotNull(decoded)
+            assertEquals(msg, String(decoded!!.payload, StandardCharsets.UTF_8))
+        }
+    }
 }

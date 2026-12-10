@@ -7,6 +7,9 @@ struct VolunteerBreakCardView: View {
     let activeBreakRemainingSec: Int?
     let breakInterruptedByImminent: Bool
     let showDetailedMetrics: Bool
+    let isMeshActive: Bool
+    let breakPostedToMesh: Bool
+    let activeBreakReturnTimeLabel: String?
     let palette: StatusPalette
     let onStartBreak: (Int) -> Void
     let onEndBreak: () -> Void
@@ -76,6 +79,9 @@ struct VolunteerBreakCardView: View {
                 Text(advisory.evidenceSummary)
                     .font(.caption2)
                     .foregroundColor(style.fg.opacity(0.8))
+                Text(activeBreakMeshNote)
+                    .font(.caption2)
+                    .foregroundColor(style.fg.opacity(0.85))
                 Button("End Break / I'm Back", action: onEndBreak)
                     .buttonStyle(.bordered)
                     .tint(style.fg)
@@ -140,6 +146,13 @@ struct VolunteerBreakCardView: View {
                                 }
                             }
                         }
+                        Text(
+                            isMeshActive
+                                ? "Nearby Bluetooth Chat is ON — starting a break automatically posts a coverage message to nearby volunteers."
+                                : "Turn on Nearby Bluetooth Chat to automatically announce breaks to nearby volunteers."
+                        )
+                        .font(.caption2)
+                        .foregroundColor(advisory.isPauseDetected ? style.fg.opacity(0.82) : .secondary)
                     }
                 }
             }
@@ -188,6 +201,17 @@ struct VolunteerBreakCardView: View {
                 .foregroundColor(fg)
                 .multilineTextAlignment(.trailing)
         }
+    }
+
+    private var activeBreakMeshNote: String {
+        if breakPostedToMesh {
+            let backSuffix = activeBreakReturnTimeLabel.map { " (back ~\($0))" } ?? ""
+            return "Posted to Nearby Bluetooth Chat\(backSuffix) — ending your break will also notify teammates."
+        }
+        if isMeshActive {
+            return "Nearby Bluetooth Chat is ON — ending your break will notify nearby volunteers."
+        }
+        return "Tip: Turn on Nearby Bluetooth Chat to automatically post break updates to nearby volunteers."
     }
 
     private func quickBreakOptions(minMin: Int, maxMin: Int) -> [Int] {
