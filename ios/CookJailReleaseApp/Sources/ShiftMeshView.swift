@@ -6,6 +6,7 @@ struct ShiftMeshView: View {
     let onSwitchToQueue: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var draft = ""
+    @State private var expandPrivacy = false
     @FocusState private var composerFocused: Bool
 
     private var palette: StatusPalette { StatusPalette.forColorScheme(colorScheme) }
@@ -289,16 +290,16 @@ struct ShiftMeshView: View {
     }
 
     private var privacyReminderCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Privacy Reminder")
-                .font(.caption.bold())
+        CollapsibleSectionCard(
+            title: "Privacy Reminder",
+            summary: "Public Bluetooth range • Watchlists are never sent",
+            isExpanded: $expandPrivacy,
+            backgroundColor: palette.cardAltBg,
+            borderColor: palette.border
+        ) {
             Text("Nearby Bluetooth messages are public to anyone within Bluetooth range. Never share private names or case details here. Your pinned Watchlist and notes stay strictly on your iPhone and are never broadcast.")
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(palette.cardAltBg)
-        .cornerRadius(12)
     }
 }

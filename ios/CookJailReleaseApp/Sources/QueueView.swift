@@ -8,6 +8,12 @@ struct QueueView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     @FocusState private var searchFocused: Bool
+    @State private var showStatsAndFilters = false
+    @State private var expandImminent = true
+    @State private var expandWatched = true
+    @State private var expandReviewing = false
+    @State private var expandNoGo = false
+    @State private var expandDischarged = false
 
     private var palette: StatusPalette { StatusPalette.forColorScheme(colorScheme) }
 
@@ -37,7 +43,6 @@ struct QueueView: View {
                 if let snapshot = viewModel.snapshot {
                     shiftDecisionBanner(snapshot: snapshot)
                     kpiStrip(snapshot: snapshot)
-                    liveStatsLineCard(snapshot: snapshot)
 
                     let breakAdvisory = snapshot.statistics.breakAdvisory
                     let showBreakOnQueue = breakAdvisory.isPauseDetected ||
@@ -79,12 +84,19 @@ struct QueueView: View {
                 }
 
                 searchBarSection
-                filterAndSortSection
+                statsAndFiltersCollapsibleSection
 
-                if viewModel.snapshot != nil && viewModel.filteredRecords.isEmpty {
+                let records = viewModel.filteredRecords
+                let useGroupedAccordion = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    viewModel.filterCategory == .all &&
+                    !records.isEmpty
+
+                if viewModel.snapshot != nil && records.isEmpty {
                     noMatchesCard
+                } else if useGroupedAccordion {
+                    groupedQueueAccordion(records: records)
                 } else {
-                    ForEach(viewModel.filteredRecords) { record in
+                    ForEach(records) { record in
                         DetaineeRowCard(
                             record: record,
                             isWatched: viewModel.watchedBookingNumbers.contains(record.bookingNumber),
@@ -357,6 +369,173 @@ struct QueueView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private var statsAndFiltersCollapsibleSection: some View {
+        let summaryText: String
+        if let snap = viewModel.snapshot {
+            let st = snap.statistics
+            summaryText = "Mean \(Int(st.meanEstimatedWaitMin))m • \(st.releasesLastHour)/hr • Filter: \(viewModel.filterCategory.rawValue)"
+        } else {
+            summaryText = "Tap to filter or sort the board"
+        }
+
+        return CollapsibleSectionCard(
+            title: "Live Stats, Filters & Sort",
+            summary: summaryText,
+            isExpanded: $showStatsAndFilters,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
+            if let snap = viewModel.snapshot {
+                liveStatsLineCard(snapshot: snap)
+            }
+            filterAndSortSection
+        }
+    }
+
+    @ViewBuilder
+    private func groupedQueueAccordion(records: [DetaineeRecord]) -> some View {
+        let watched = viewModel.watchedBookingNumbers
+        let imminentList = records.filter { $0.category == .imminent }
+        let watchedOtherList = records.filter { watched.contains($0.bookingNumber) && $0.category != .imminent }
+        let watchedOtherIds = Set(watchedOtherList.map { $0.bookingNumber })
+        let reviewingList = records.filter { $0.category == .activeProcessing && !watchedOtherIds.contains($0.bookingNumber) }
+        let noGoList = records.filter { $0.category == .noGoHold && !watchedOtherIds.contains($0.bookingNumber) }
+        let dischargedList = records.filter { $0.category == .discharged && !watchedOtherIds.contains($0.bookingNumber) }
+
+        let anyCollapsed = (!imminentList.isEmpty && !expandImminent) ||
+            (!watchedOtherList.isEmpty && !expandWatched) ||
+            (!reviewingList.isEmpty && !expandReviewing) ||
+            (!noGoList.isEmpty && !expandNoGo) ||
+            (!dischargedList.isEmpty && !expandDischarged)
+
+        ExpandCollapseAllRow(
+            label: "\(records.count) total • Tap any group to expand",
+            anyCollapsed: anyCollapsed
+        ) { expandAll in
+            expandImminent = expandAll
+            expandWatched = expandAll
+            expandReviewing = expandAll
+            expandNoGo = expandAll
+            expandDischarged = expandAll
+        }
+
+        if !imminentList.isEmpty {
+            CollapsibleGroupHeader(
+                title: "Imminent Exits (Being Discharged)",
+                count: imminentList.count,
+                subtitle: "Est. 5–30 min exit at Division 5",
+                badgeBg: palette.imminentBg,
+                badgeFg: palette.imminentFg,
+                cardBg: palette.cardBg,
+                borderColor: palette.border,
+                isExpanded: $expandImminent
+            )
+            if expandImminent {
+                ForEach(imminentList) { record in
+                    DetaineeRowCard(
+                        record: record,
+                        isWatched: watched.contains(record.bookingNumber),
+                        palette: palette,
+                        onToggleWatch: { viewModel.toggleWatchBooking(record.bookingNumber) }
+                    )
+                }
+            }
+        }
+
+        if !watchedOtherList.isEmpty {
+            CollapsibleGroupHeader(
+                title: "Pinned Watchlist",
+                count: watchedOtherList.count,
+                subtitle: "Your saved bookings on the board",
+                badgeBg: palette.accentAmber.opacity(0.22),
+                badgeFg: palette.accentAmber,
+                cardBg: palette.cardBg,
+                borderColor: palette.border,
+                isExpanded: $expandWatched
+            )
+            if expandWatched {
+                ForEach(watchedOtherList) { record in
+                    DetaineeRowCard(
+                        record: record,
+                        isWatched: true,
+                        palette: palette,
+                        onToggleWatch: { viewModel.toggleWatchBooking(record.bookingNumber) }
+                    )
+                }
+            }
+        }
+
+        if !reviewingList.isEmpty {
+            let medianWait = Int(viewModel.snapshot?.statistics.medianEstimatedWaitMin ?? 0)
+            CollapsibleGroupHeader(
+                title: "Actively Reviewing",
+                count: reviewingList.count,
+                subtitle: medianWait > 0 ? "Median est. wait ~\(medianWait)m • Tap to view list" : "Tap to view full list",
+                badgeBg: palette.activeBg,
+                badgeFg: palette.activeFg,
+                cardBg: palette.cardBg,
+                borderColor: palette.border,
+                isExpanded: $expandReviewing
+            )
+            if expandReviewing {
+                ForEach(reviewingList) { record in
+                    DetaineeRowCard(
+                        record: record,
+                        isWatched: false,
+                        palette: palette,
+                        onToggleWatch: { viewModel.toggleWatchBooking(record.bookingNumber) }
+                    )
+                }
+            }
+        }
+
+        if !noGoList.isEmpty {
+            CollapsibleGroupHeader(
+                title: "NO GO / Holds",
+                count: noGoList.count,
+                subtitle: "Blocked by hold — excluded from active wait ETA",
+                badgeBg: palette.noGoBg,
+                badgeFg: palette.noGoFg,
+                cardBg: palette.cardBg,
+                borderColor: palette.border,
+                isExpanded: $expandNoGo
+            )
+            if expandNoGo {
+                ForEach(noGoList) { record in
+                    DetaineeRowCard(
+                        record: record,
+                        isWatched: false,
+                        palette: palette,
+                        onToggleWatch: { viewModel.toggleWatchBooking(record.bookingNumber) }
+                    )
+                }
+            }
+        }
+
+        if !dischargedList.isEmpty {
+            CollapsibleGroupHeader(
+                title: "Already Discharged (YES)",
+                count: dischargedList.count,
+                subtitle: "Check Division 5 exit area",
+                badgeBg: palette.dischargedBg,
+                badgeFg: palette.dischargedFg,
+                cardBg: palette.cardBg,
+                borderColor: palette.border,
+                isExpanded: $expandDischarged
+            )
+            if expandDischarged {
+                ForEach(dischargedList) { record in
+                    DetaineeRowCard(
+                        record: record,
+                        isWatched: false,
+                        palette: palette,
+                        onToggleWatch: { viewModel.toggleWatchBooking(record.bookingNumber) }
+                    )
+                }
             }
         }
     }

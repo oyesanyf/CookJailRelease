@@ -13,6 +13,7 @@ struct VolunteerBreakCardView: View {
     let palette: StatusPalette
     let onStartBreak: (Int) -> Void
     let onEndBreak: () -> Void
+    @State private var metricsExpanded = false
 
     private var isOnBreak: Bool { activeBreakRemainingSec != nil }
 
@@ -159,26 +160,47 @@ struct VolunteerBreakCardView: View {
 
             if showDetailedMetrics {
                 Divider().overlay(style.fg.opacity(0.2))
-                metricRow(
-                    "Shift Monitoring Span",
-                    advisory.monitoringSpanMinutes > 0 ? "\(advisory.monitoringSpanMinutes) min" : "Initial sync",
-                    fg: highlighted ? style.fg : .primary
-                )
-                metricRow(
-                    "Time Since Last Observed Discharge",
-                    advisory.minutesSinceLastDischarge.map { "\($0) min ago" } ?? "None observed in session",
-                    fg: highlighted ? style.fg : .primary
-                )
-                metricRow(
-                    "Board Quiet (No Status Changes)",
-                    advisory.minutesSinceLastBoardActivity.map { "\($0) min" } ?? "Collecting history",
-                    fg: highlighted ? style.fg : .primary
-                )
-                metricRow(
-                    "Earliest Active Exit Estimate",
-                    advisory.nearestExpectedExitMinutes.map { "≥ \($0) min (max \(advisory.highestActiveProgressPercent)% progress)" } ?? "Clear (0 active)",
-                    fg: highlighted ? style.fg : .primary
-                )
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        metricsExpanded.toggle()
+                    }
+                } label: {
+                    HStack {
+                        Text(metricsExpanded ? "Hide Activity Details" : "Show Activity Details")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(style.fg)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(style.fg)
+                            .rotationEffect(.degrees(metricsExpanded ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if metricsExpanded {
+                    metricRow(
+                        "Shift Monitoring Span",
+                        advisory.monitoringSpanMinutes > 0 ? "\(advisory.monitoringSpanMinutes) min" : "Initial sync",
+                        fg: highlighted ? style.fg : .primary
+                    )
+                    metricRow(
+                        "Time Since Last Observed Discharge",
+                        advisory.minutesSinceLastDischarge.map { "\($0) min ago" } ?? "None observed in session",
+                        fg: highlighted ? style.fg : .primary
+                    )
+                    metricRow(
+                        "Board Quiet (No Status Changes)",
+                        advisory.minutesSinceLastBoardActivity.map { "\($0) min" } ?? "Collecting history",
+                        fg: highlighted ? style.fg : .primary
+                    )
+                    metricRow(
+                        "Earliest Active Exit Estimate",
+                        advisory.nearestExpectedExitMinutes.map { "≥ \($0) min (max \(advisory.highestActiveProgressPercent)% progress)" } ?? "Clear (0 active)",
+                        fg: highlighted ? style.fg : .primary
+                    )
+                }
             }
         }
         .padding(16)

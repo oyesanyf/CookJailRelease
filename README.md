@@ -8,10 +8,10 @@ An independent, privacy-first **Android & iPhone (iOS)** application built for C
 
 Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required). The APK is **cryptographically signed** with our release key (`SHA-256: 5afc22f3...a9`), so it installs directly on your phone and updates smoothly over older versions.
 
-1. **Download the signed `v1.2.1` APK** on your Android phone:
-   - **Direct Download (`v1.2.1`, 1.89 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.2.1/CookCountyReleaseMonitor-v1.2.1.apk
+1. **Download the signed `v1.3.0` APK** on your Android phone:
+   - **Direct Download (`v1.3.0`, 1.90 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk
    - **Latest Releases Page:** https://github.com/oyesanyf/CookJailRelease/releases/latest
-2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.2.1.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
+2. **Open the downloaded file** (`CookCountyReleaseMonitor-v1.3.0.apk`) from your browser's download notification or your phone's **Files / Downloads** app.
 3. **Allow installation from your browser / Files app** (first time only):
    - If Android shows *"For your security, your phone currently isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** ON → tap **Back**.
 4. **Confirm install (or update):**
@@ -25,27 +25,27 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
 ### Verify APK Integrity (Optional)
 - **Package ID:** `org.chicago.cookjailrelease`
 - **Signing Status:** Signed release APK (RSA-2048 upload key)
-- **APK SHA-256 (`v1.2.1`):** `a348e03e77f0da5edd0ea19e3650a6ec1a1b1837741c4835610130c78ebddaa5`
+- **APK SHA-256 (`v1.3.0`):** `97055e27ba5432bddb89e36f11219b43c214411a8e478f85ecb9171c75220e9e`
 - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
 
 ## Download & Install on iPhone (iOS `.ipa`)
 
 Works on any iPhone or iPad running **iOS 16.0 or newer**.
 
-- **Direct `.ipa` Download (`v1.2.1`, unsigned `arm64`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.2.1/CookCountyReleaseMonitor-v1.2.1-unsigned.ipa
+- **Direct `.ipa` Download (`v1.3.0`, unsigned `arm64`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
 - **Latest Releases Page (includes live `.ipa` SHA-256):** https://github.com/oyesanyf/CookJailRelease/releases/latest
 
 > **Signing Note for iPhone:** Unlike Android `.apk` files, iOS does not allow self-signed apps or tapping a `.ipa` link directly in Safari. Until the app is published on Apple **TestFlight / App Store** (which requires an Apple Developer Program account), install the `.ipa` for free using your own Apple ID via a Windows PC or Mac below.
 
 ### Option 1 (Easiest — Works on Windows or Mac): Install the `.ipa` with Sideloadly (Free)
 
-1. **Download the `v1.2.1` `.ipa` file** onto your Windows PC or Mac:
-   - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.2.1/CookCountyReleaseMonitor-v1.2.1-unsigned.ipa
+1. **Download the `v1.3.0` `.ipa` file** onto your Windows PC or Mac:
+   - https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
 2. **Install [Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) — or [AltStore](https://altstore.io/) if you prefer automatic Wi-Fi refresh.
    - *(On Windows, install iTunes & iCloud from Apple's non-Microsoft-Store installer links listed on the Sideloadly page if you haven't already.)*
 3. **Plug your iPhone into your computer** with a USB cable, unlock your iPhone, and tap **Trust This Computer** if prompted.
 4. **Open Sideloadly:**
-   - Drag and drop `CookCountyReleaseMonitor-v1.2.1-unsigned.ipa` into the **IPA** box.
+   - Drag and drop `CookCountyReleaseMonitor-v1.3.0-unsigned.ipa` into the **IPA** box.
    - Enter your free **Apple ID** email and click **Start** (enter your Apple ID password / 2FA code when asked — Sideloadly signs the app locally with Apple's servers for your phone).
    - *(Updating from an earlier version? Use the same Apple ID — Sideloadly updates the app in place and preserves your saved watchlist and history.)*
 5. **Trust the app on your iPhone (first time only):**

@@ -40,7 +40,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +79,14 @@ fun QueueScreen(
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
+    val palette = LocalStatusPalette.current
+    var showStatsAndFilters by rememberSaveable { mutableStateOf(false) }
+    var expandImminent by rememberSaveable { mutableStateOf(true) }
+    var expandWatched by rememberSaveable { mutableStateOf(true) }
+    var expandReviewing by rememberSaveable { mutableStateOf(false) }
+    var expandNoGo by rememberSaveable { mutableStateOf(false) }
+    var expandDischarged by rememberSaveable { mutableStateOf(false) }
+
     val watchedSet = remember(state.watchlist) {
         state.watchlist.map { it.bookingNumber }.toSet()
     }
@@ -196,13 +208,6 @@ fun QueueScreen(
                 )
             }
 
-            item(key = "live_stats_line") {
-                LiveQueueStatsLineCard(
-                    snapshot = snapshot,
-                    onOpenStatistics = onOpenStatistics
-                )
-            }
-
             val breakAdvisory = snapshot.statistics.breakAdvisory
             val showBreakOnQueue = breakAdvisory.isPauseDetected ||
                 state.activeBreakRemainingSec != null ||
@@ -292,54 +297,80 @@ fun QueueScreen(
             )
         }
 
-        item(key = "filter_and_sort_row") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val chips = listOf(
-                        FilterCategory.ALL to "All",
-                        FilterCategory.IMMINENT to "Imminent",
-                        FilterCategory.ACTIVE_PROCESSING to "Reviewing",
-                        FilterCategory.NO_GO_HOLD to "No Go / Hold",
-                        FilterCategory.DISCHARGED to "Discharged",
-                        FilterCategory.WATCHED to "Watched (${watchedSet.size})"
-                    )
-                    chips.forEach { (cat, label) ->
-                        FilterChip(
-                            selected = state.filterCategory == cat,
-                            onClick = { onFilterSelect(cat) },
-                            label = { Text(label) }
-                        )
-                    }
+        item(key = "stats_and_filters_collapsible") {
+            val statsSummary = state.snapshot?.let { snap ->
+                val st = snap.statistics
+                val filterLabel = when (state.filterCategory) {
+                    FilterCategory.ALL -> "All"
+                    FilterCategory.IMMINENT -> "Imminent"
+                    FilterCategory.ACTIVE_PROCESSING -> "Reviewing"
+                    FilterCategory.NO_GO_HOLD -> "No Go"
+                    FilterCategory.DISCHARGED -> "Discharged"
+                    FilterCategory.WATCHED -> "Watched"
                 }
+                "Mean ${st.meanEstimatedWaitMin.toInt()}m • ${st.releasesLastHour}/hr • Filter: $filterLabel"
+            } ?: "Tap to filter or sort the board"
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Sort:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            CollapsibleSectionCard(
+                title = "Live Stats, Filters & Sort",
+                summary = statsSummary,
+                expanded = showStatsAndFilters,
+                onToggle = { showStatsAndFilters = !showStatsAndFilters }
+            ) {
+                state.snapshot?.let { snap ->
+                    LiveQueueStatsLineCard(
+                        snapshot = snap,
+                        onOpenStatistics = onOpenStatistics
                     )
-                    val sorts = listOf(
-                        SortOrder.RELEASE_PRIORITY to "Release Priority",
-                        SortOrder.BOARD_ORDER to "Official Board Page",
-                        SortOrder.BOOKING_NUMBER_DESC to "Newest Booking #"
-                    )
-                    sorts.forEach { (order, label) ->
-                        FilterChip(
-                            selected = state.sortOrder == order,
-                            onClick = { onSortSelect(order) },
-                            label = { Text(label) }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val chips = listOf(
+                            FilterCategory.ALL to "All",
+                            FilterCategory.IMMINENT to "Imminent",
+                            FilterCategory.ACTIVE_PROCESSING to "Reviewing",
+                            FilterCategory.NO_GO_HOLD to "No Go / Hold",
+                            FilterCategory.DISCHARGED to "Discharged",
+                            FilterCategory.WATCHED to "Watched (${watchedSet.size})"
                         )
+                        chips.forEach { (cat, label) ->
+                            FilterChip(
+                                selected = state.filterCategory == cat,
+                                onClick = { onFilterSelect(cat) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Sort:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val sorts = listOf(
+                            SortOrder.RELEASE_PRIORITY to "Release Priority",
+                            SortOrder.BOARD_ORDER to "Official Board Page",
+                            SortOrder.BOOKING_NUMBER_DESC to "Newest Booking #"
+                        )
+                        sorts.forEach { (order, label) ->
+                            FilterChip(
+                                selected = state.sortOrder == order,
+                                onClick = { onSortSelect(order) },
+                                label = { Text(label) }
+                            )
+                        }
                     }
                 }
             }
@@ -406,12 +437,169 @@ fun QueueScreen(
             }
         }
 
-        items(filteredRecords, key = { it.bookingNumber }) { record ->
-            DetaineeCard(
-                record = record,
-                isWatched = record.bookingNumber in watchedSet,
-                onToggleWatch = { onToggleWatch(record.bookingNumber) }
-            )
+        val useGroupedAccordion = state.searchQuery.isBlank() &&
+            state.filterCategory == FilterCategory.ALL &&
+            filteredRecords.isNotEmpty()
+
+        if (useGroupedAccordion) {
+            val imminentList = filteredRecords.filter { it.category == DischargeCategory.IMMINENT }
+            val watchedOtherList = filteredRecords.filter {
+                it.bookingNumber in watchedSet && it.category != DischargeCategory.IMMINENT
+            }
+            val watchedOtherIds = watchedOtherList.map { it.bookingNumber }.toSet()
+            val reviewingList = filteredRecords.filter {
+                it.category == DischargeCategory.ACTIVE_PROCESSING && it.bookingNumber !in watchedOtherIds
+            }
+            val noGoList = filteredRecords.filter {
+                it.category == DischargeCategory.NO_GO_HOLD && it.bookingNumber !in watchedOtherIds
+            }
+            val dischargedList = filteredRecords.filter {
+                it.category == DischargeCategory.DISCHARGED && it.bookingNumber !in watchedOtherIds
+            }
+
+            val anyCollapsed = (imminentList.isNotEmpty() && !expandImminent) ||
+                (watchedOtherList.isNotEmpty() && !expandWatched) ||
+                (reviewingList.isNotEmpty() && !expandReviewing) ||
+                (noGoList.isNotEmpty() && !expandNoGo) ||
+                (dischargedList.isNotEmpty() && !expandDischarged)
+
+            item(key = "queue_expand_toggle") {
+                ExpandCollapseAllRow(
+                    label = "${filteredRecords.size} total • Tap any group to expand",
+                    anyCollapsed = anyCollapsed,
+                    onToggleAll = { expandAll ->
+                        expandImminent = expandAll
+                        expandWatched = expandAll
+                        expandReviewing = expandAll
+                        expandNoGo = expandAll
+                        expandDischarged = expandAll
+                    }
+                )
+            }
+
+            if (imminentList.isNotEmpty()) {
+                item(key = "group_hdr_imminent") {
+                    CollapsibleGroupHeader(
+                        title = "Imminent Exits (Being Discharged)",
+                        count = imminentList.size,
+                        subtitle = "Est. 5–30 min exit at Division 5",
+                        badgeBg = palette.imminentBg,
+                        badgeFg = palette.imminentFg,
+                        expanded = expandImminent,
+                        onToggle = { expandImminent = !expandImminent }
+                    )
+                }
+                if (expandImminent) {
+                    items(imminentList, key = { it.bookingNumber }) { record ->
+                        DetaineeCard(
+                            record = record,
+                            isWatched = record.bookingNumber in watchedSet,
+                            onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                        )
+                    }
+                }
+            }
+
+            if (watchedOtherList.isNotEmpty()) {
+                item(key = "group_hdr_watched") {
+                    CollapsibleGroupHeader(
+                        title = "Pinned Watchlist",
+                        count = watchedOtherList.size,
+                        subtitle = "Your saved bookings on the board",
+                        badgeBg = MaterialTheme.colorScheme.tertiaryContainer,
+                        badgeFg = MaterialTheme.colorScheme.tertiary,
+                        expanded = expandWatched,
+                        onToggle = { expandWatched = !expandWatched }
+                    )
+                }
+                if (expandWatched) {
+                    items(watchedOtherList, key = { it.bookingNumber }) { record ->
+                        DetaineeCard(
+                            record = record,
+                            isWatched = true,
+                            onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                        )
+                    }
+                }
+            }
+
+            if (reviewingList.isNotEmpty()) {
+                val medianWait = state.snapshot?.statistics?.medianEstimatedWaitMin?.toInt() ?: 0
+                item(key = "group_hdr_reviewing") {
+                    CollapsibleGroupHeader(
+                        title = "Actively Reviewing",
+                        count = reviewingList.size,
+                        subtitle = if (medianWait > 0) "Median est. wait ~${medianWait}m • Tap to view list" else "Tap to view full list",
+                        badgeBg = palette.activeBg,
+                        badgeFg = palette.activeFg,
+                        expanded = expandReviewing,
+                        onToggle = { expandReviewing = !expandReviewing }
+                    )
+                }
+                if (expandReviewing) {
+                    items(reviewingList, key = { it.bookingNumber }) { record ->
+                        DetaineeCard(
+                            record = record,
+                            isWatched = false,
+                            onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                        )
+                    }
+                }
+            }
+
+            if (noGoList.isNotEmpty()) {
+                item(key = "group_hdr_nogo") {
+                    CollapsibleGroupHeader(
+                        title = "NO GO / Holds",
+                        count = noGoList.size,
+                        subtitle = "Blocked by hold — excluded from active wait ETA",
+                        badgeBg = palette.noGoBg,
+                        badgeFg = palette.noGoFg,
+                        expanded = expandNoGo,
+                        onToggle = { expandNoGo = !expandNoGo }
+                    )
+                }
+                if (expandNoGo) {
+                    items(noGoList, key = { it.bookingNumber }) { record ->
+                        DetaineeCard(
+                            record = record,
+                            isWatched = false,
+                            onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                        )
+                    }
+                }
+            }
+
+            if (dischargedList.isNotEmpty()) {
+                item(key = "group_hdr_discharged") {
+                    CollapsibleGroupHeader(
+                        title = "Already Discharged (YES)",
+                        count = dischargedList.size,
+                        subtitle = "Check Division 5 exit area",
+                        badgeBg = palette.dischargedBg,
+                        badgeFg = palette.dischargedFg,
+                        expanded = expandDischarged,
+                        onToggle = { expandDischarged = !expandDischarged }
+                    )
+                }
+                if (expandDischarged) {
+                    items(dischargedList, key = { it.bookingNumber }) { record ->
+                        DetaineeCard(
+                            record = record,
+                            isWatched = false,
+                            onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredRecords, key = { it.bookingNumber }) { record ->
+                DetaineeCard(
+                    record = record,
+                    isWatched = record.bookingNumber in watchedSet,
+                    onToggleWatch = { onToggleWatch(record.bookingNumber) }
+                )
+            }
         }
 
         item(key = "compliance_footer") {

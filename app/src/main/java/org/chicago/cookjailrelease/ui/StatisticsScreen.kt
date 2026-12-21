@@ -26,6 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +79,14 @@ fun StatisticsScreen(
 
     val stats = snapshot.statistics
     val palette = LocalStatusPalette.current
+    var expandTrend by rememberSaveable { mutableStateOf(false) }
+    var expandWait by rememberSaveable { mutableStateOf(false) }
+    var expandPace by rememberSaveable { mutableStateOf(false) }
+    var expandEmpirical by rememberSaveable { mutableStateOf(false) }
+    var expandStages by rememberSaveable { mutableStateOf(false) }
+    var expandCohorts by rememberSaveable { mutableStateOf(false) }
+
+    val anyCollapsed = !expandTrend || !expandWait || !expandPace || !expandEmpirical || !expandStages || !expandCohorts
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -102,207 +114,222 @@ fun StatisticsScreen(
             )
         }
 
-        item(key = "queue_length_trend_card") {
-            QueueLengthTrendCard(
-                ql = stats.queueLengthStats,
-                lineColor = MaterialTheme.colorScheme.primary,
-                meanColor = MaterialTheme.colorScheme.tertiary
+        item(key = "stats_expand_toggle") {
+            ExpandCollapseAllRow(
+                label = "Analytics • Tap any card to expand",
+                anyCollapsed = anyCollapsed,
+                onToggleAll = { expandAll ->
+                    expandTrend = expandAll
+                    expandWait = expandAll
+                    expandPace = expandAll
+                    expandEmpirical = expandAll
+                    expandStages = expandAll
+                    expandCohorts = expandAll
+                }
             )
         }
 
-        item(key = "wait_stats_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Cross-Sectional Wait Estimates",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    val holdLabel = if (stats.noGoHoldCount == 1) "1 NO GO hold" else "${stats.noGoHoldCount} NO GO holds"
-                    Text(
-                        text = "Computed strictly across ${stats.totalActivelyReleasingCount} actively releasing detainees ($holdLabel and ${stats.dischargedOnBoardCount} discharged excluded).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    HorizontalDivider()
-                    StatRow(
-                        label = "Mean Est. Wait",
-                        value = "${stats.meanEstimatedWaitMin.toInt()} min (${String.format(Locale.US, "%.1f", stats.meanEstimatedWaitMin / 60.0)} hrs)"
-                    )
-                    StatRow(
-                        label = "Median Wait (50th %)",
-                        value = "${stats.medianEstimatedWaitMin.toInt()} min"
-                    )
-                    StatRow(
-                        label = "Typical Spread (IQR 25–75%)",
-                        value = "${stats.iqrWaitMin.first}–${stats.iqrWaitMin.second} min"
-                    )
-                    StatRow(
-                        label = "Std. Deviation (SD)",
-                        value = "±${stats.stdDevEstimatedWaitMin.toInt()} min"
-                    )
+        item(key = "queue_length_trend_card") {
+            val ql = stats.queueLengthStats
+            val deltaBadge = ql.deltaFromPrevious?.let { delta ->
+                when {
+                    delta < 0 -> Triple("↓ $delta", palette.imminentBg, palette.imminentFg)
+                    delta > 0 -> Triple("↑ +$delta", palette.noGoBg, palette.noGoFg)
+                    else -> Triple("Steady", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            CollapsibleSectionCard(
+                title = "Queue Length & Shift Trend",
+                summary = "Now ${ql.currentLength} • Avg ${String.format(Locale.US, "%.1f", ql.meanLength)} • Peak ${ql.maxLength}",
+                expanded = expandTrend,
+                onToggle = { expandTrend = !expandTrend },
+                badgeText = deltaBadge?.first,
+                badgeBg = deltaBadge?.second ?: MaterialTheme.colorScheme.surfaceVariant,
+                badgeFg = deltaBadge?.third ?: MaterialTheme.colorScheme.onSurfaceVariant
+            ) {
+                QueueLengthTrendContent(
+                    ql = ql,
+                    lineColor = MaterialTheme.colorScheme.primary,
+                    meanColor = MaterialTheme.colorScheme.tertiary
+                )
+            }
+        }
+
+        item(key = "wait_stats_card") {
+            CollapsibleSectionCard(
+                title = "Cross-Sectional Wait Estimates",
+                summary = "Mean ${stats.meanEstimatedWaitMin.toInt()}m • Median ${stats.medianEstimatedWaitMin.toInt()}m • IQR ${stats.iqrWaitMin.first}–${stats.iqrWaitMin.second}m",
+                expanded = expandWait,
+                onToggle = { expandWait = !expandWait }
+            ) {
+                val holdLabel = if (stats.noGoHoldCount == 1) "1 NO GO hold" else "${stats.noGoHoldCount} NO GO holds"
+                Text(
+                    text = "Computed strictly across ${stats.totalActivelyReleasingCount} actively releasing detainees ($holdLabel and ${stats.dischargedOnBoardCount} discharged excluded).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                StatRow(
+                    label = "Mean Est. Wait",
+                    value = "${stats.meanEstimatedWaitMin.toInt()} min (${String.format(Locale.US, "%.1f", stats.meanEstimatedWaitMin / 60.0)} hrs)"
+                )
+                StatRow(
+                    label = "Median Wait (50th %)",
+                    value = "${stats.medianEstimatedWaitMin.toInt()} min"
+                )
+                StatRow(
+                    label = "Typical Spread (IQR 25–75%)",
+                    value = "${stats.iqrWaitMin.first}–${stats.iqrWaitMin.second} min"
+                )
+                StatRow(
+                    label = "Std. Deviation (SD)",
+                    value = "±${stats.stdDevEstimatedWaitMin.toInt()} min"
+                )
             }
         }
 
         item(key = "flow_throughput_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+            val etaShort = when {
+                stats.totalActivelyReleasingCount == 0 -> "Clear"
+                stats.estimatedClearanceHours == null -> "Paused"
+                else -> String.format(Locale.US, "~%.1fh ETA", stats.estimatedClearanceHours)
+            }
+            CollapsibleSectionCard(
+                title = "Release Pace & Queue Clearance",
+                summary = "${stats.releasesLastHour}/hr • $etaShort • ${stats.noGoHoldRatePercent}% NO GO",
+                expanded = expandPace,
+                onToggle = { expandPace = !expandPace }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Release Pace & Queue Clearance",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    HorizontalDivider()
-                    StatRow(
-                        label = "Releases Observed (Last 60m)",
-                        value = "${stats.releasesLastHour} discharged"
-                    )
-                    StatRow(
-                        label = "Releases Observed (Last 3h)",
-                        value = "${stats.releasesLast3Hours} discharged"
-                    )
-                    val etaText = when {
-                        stats.totalActivelyReleasingCount == 0 -> "Clear now (0 active)"
-                        stats.estimatedClearanceHours == null -> "Paused (0/hr observed)"
-                        else -> String.format(Locale.US, "~%.1f hrs at current pace", stats.estimatedClearanceHours)
-                    }
-                    StatRow(label = "Est. Queue Clearance (ETA)", value = etaText)
-                    StatRow(
-                        label = "NO GO / Hold Rate",
-                        value = "${stats.noGoHoldRatePercent}% (${stats.noGoHoldCount} of ${stats.totalActivelyReleasingCount + stats.noGoHoldCount} non-discharged)"
-                    )
+                StatRow(
+                    label = "Releases Observed (Last 60m)",
+                    value = "${stats.releasesLastHour} discharged"
+                )
+                StatRow(
+                    label = "Releases Observed (Last 3h)",
+                    value = "${stats.releasesLast3Hours} discharged"
+                )
+                val etaText = when {
+                    stats.totalActivelyReleasingCount == 0 -> "Clear now (0 active)"
+                    stats.estimatedClearanceHours == null -> "Paused (0/hr observed)"
+                    else -> String.format(Locale.US, "~%.1f hrs at current pace", stats.estimatedClearanceHours)
                 }
+                StatRow(label = "Est. Queue Clearance (ETA)", value = etaText)
+                StatRow(
+                    label = "NO GO / Hold Rate",
+                    value = "${stats.noGoHoldRatePercent}% (${stats.noGoHoldCount} of ${stats.totalActivelyReleasingCount + stats.noGoHoldCount} non-discharged)"
+                )
             }
         }
 
         item(key = "empirical_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth()
+            val empiricalSummary = if (stats.observedCompletedCount > 0 && stats.observedMeanDurationMin != null) {
+                "n = ${stats.observedCompletedCount} • Observed mean ${stats.observedMeanDurationMin.toInt()}m"
+            } else {
+                "Tracking ${state.trackedObservationsCount} booking(s) on-device"
+            }
+            CollapsibleSectionCard(
+                title = "Observed Shift Turnaround (72h)",
+                summary = empiricalSummary,
+                expanded = expandEmpirical,
+                onToggle = { expandEmpirical = !expandEmpirical },
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                if (stats.observedCompletedCount > 0 &&
+                    stats.observedMeanDurationMin != null &&
+                    stats.observedMedianDurationMin != null
                 ) {
-                    Text(
-                        text = "Observed Shift Turnaround (72h On-Device)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                    val ciSuffix = stats.observedCi95HalfWidthMin?.let {
+                        String.format(Locale.US, " (±%.0f min 95%% CI)", it)
+                    }.orEmpty()
+                    StatRow(
+                        label = "Tracked Completions",
+                        value = "n = ${stats.observedCompletedCount}"
                     )
-                    if (stats.observedCompletedCount > 0 &&
-                        stats.observedMeanDurationMin != null &&
-                        stats.observedMedianDurationMin != null
-                    ) {
-                        val ciSuffix = stats.observedCi95HalfWidthMin?.let {
-                            String.format(Locale.US, " (±%.0f min 95%% CI)", it)
-                        }.orEmpty()
+                    StatRow(
+                        label = "Observed Mean Duration",
+                        value = "${stats.observedMeanDurationMin.toInt()} min$ciSuffix"
+                    )
+                    StatRow(
+                        label = "Observed Median Duration",
+                        value = "${stats.observedMedianDurationMin.toInt()} min"
+                    )
+                    StatRow(
+                        label = "Observed Min – Max Range",
+                        value = "${stats.observedMinDurationMin}–${stats.observedMaxDurationMin} min"
+                    )
+                    if (stats.observedImminentToExitCount > 0 && stats.observedImminentToExitMeanMin != null) {
+                        HorizontalDivider()
                         StatRow(
-                            label = "Tracked Completions",
-                            value = "n = ${stats.observedCompletedCount}"
-                        )
-                        StatRow(
-                            label = "Observed Mean Duration",
-                            value = "${stats.observedMeanDurationMin.toInt()} min$ciSuffix"
-                        )
-                        StatRow(
-                            label = "Observed Median Duration",
-                            value = "${stats.observedMedianDurationMin.toInt()} min"
-                        )
-                        StatRow(
-                            label = "Observed Min – Max Range",
-                            value = "${stats.observedMinDurationMin}–${stats.observedMaxDurationMin} min"
-                        )
-                        if (stats.observedImminentToExitCount > 0 && stats.observedImminentToExitMeanMin != null) {
-                            HorizontalDivider()
-                            StatRow(
-                                label = "Being Discharged -> Exit Mean",
-                                value = "${stats.observedImminentToExitMeanMin.toInt()} min (n = ${stats.observedImminentToExitCount})"
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "Tracking ${state.trackedObservationsCount} booking number(s) locally. Keep Shift Mode (3-min auto-refresh) or Background Watch enabled so the app timestamps each booking from first-seen to YES discharge and calculates real empirical turnaround times.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            label = "Being Discharged -> Exit Mean",
+                            value = "${stats.observedImminentToExitMeanMin.toInt()} min (n = ${stats.observedImminentToExitCount})"
                         )
                     }
+                } else {
+                    Text(
+                        text = "Tracking ${state.trackedObservationsCount} booking number(s) locally. Keep Shift Mode (3-min auto-refresh) or Background Watch enabled so the app timestamps each booking from first-seen to YES discharge and calculates real empirical turnaround times.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
         item(key = "stage_breakdown_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+            val topStage = stats.allStageBreakdown.entries.firstOrNull()
+            val stageSummary = if (topStage != null) {
+                "Top: ${topStage.key} (${topStage.value}) • ${stats.allStageBreakdown.size} stage(s)"
+            } else {
+                "No entries on board"
+            }
+            CollapsibleSectionCard(
+                title = "Board Stage Breakdown (${stats.totalBoardCount} Total)",
+                summary = stageSummary,
+                expanded = expandStages,
+                onToggle = { expandStages = !expandStages }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                if (stats.allStageBreakdown.isEmpty()) {
                     Text(
-                        text = "Board Stage Breakdown (${stats.totalBoardCount} Total)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "No entries on board.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    HorizontalDivider()
-                    if (stats.allStageBreakdown.isEmpty()) {
-                        Text(
-                            text = "No entries on board.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        val denom = stats.totalBoardCount.coerceAtLeast(1).toFloat()
-                        stats.allStageBreakdown.forEach { (stage, count) ->
-                            val ratio = (count / denom).coerceIn(0f, 1f)
-                            val pct = (ratio * 100f).toInt()
-                            val lower = stage.lowercase(Locale.US)
-                            val barColor = when {
-                                lower.startsWith("no go") || lower.contains("hold") -> palette.noGoFg
-                                lower.contains("being discharged") -> palette.imminentFg
-                                lower == "discharged" -> palette.dischargedFg
-                                else -> palette.activeFg
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = stage,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "$count ($pct%)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = barColor
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { ratio },
-                                    color = barColor,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp))
+                } else {
+                    val denom = stats.totalBoardCount.coerceAtLeast(1).toFloat()
+                    stats.allStageBreakdown.forEach { (stage, count) ->
+                        val ratio = (count / denom).coerceIn(0f, 1f)
+                        val pct = (ratio * 100f).toInt()
+                        val lower = stage.lowercase(Locale.US)
+                        val barColor = when {
+                            lower.startsWith("no go") || lower.contains("hold") -> palette.noGoFg
+                            lower.contains("being discharged") -> palette.imminentFg
+                            lower == "discharged" -> palette.dischargedFg
+                            else -> palette.activeFg
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "$count ($pct%)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = barColor
                                 )
                             }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                color = barColor,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
                         }
                     }
                 }
@@ -310,45 +337,36 @@ fun StatisticsScreen(
         }
 
         item(key = "cohort_card") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+            CollapsibleSectionCard(
+                title = "Intake Cohort Age Breakdown",
+                summary = "Same-day ${stats.sameDayCount} (${stats.sameDayPercent}%) • 1–7d: ${stats.recent1To7DaysCount} • >7d: ${stats.longTermOver7DaysCount}",
+                expanded = expandCohorts,
+                onToggle = { expandCohorts = !expandCohorts }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Intake Cohort Age Breakdown (Active Queue)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Parsed from Cook County YYYYMMDD booking prefixes. Long-term detainees often require additional property and warrant clearance.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    HorizontalDivider()
-                    val activeTotal = stats.totalActivelyReleasingCount.coerceAtLeast(1)
-                    CohortBarRow(
-                        label = "Same-Day Intakes (0d)",
-                        count = stats.sameDayCount,
-                        total = activeTotal,
-                        color = palette.imminentFg
-                    )
-                    CohortBarRow(
-                        label = "Recent Intakes (1–7 days)",
-                        count = stats.recent1To7DaysCount,
-                        total = activeTotal,
-                        color = palette.activeFg
-                    )
-                    CohortBarRow(
-                        label = "Long-Term Detainees (> 7 days)",
-                        count = stats.longTermOver7DaysCount,
-                        total = activeTotal,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
+                Text(
+                    text = "Parsed from Cook County YYYYMMDD booking prefixes. Long-term detainees often require additional property and warrant clearance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val activeTotal = stats.totalActivelyReleasingCount.coerceAtLeast(1)
+                CohortBarRow(
+                    label = "Same-Day Intakes (0d)",
+                    count = stats.sameDayCount,
+                    total = activeTotal,
+                    color = palette.imminentFg
+                )
+                CohortBarRow(
+                    label = "Recent Intakes (1–7 days)",
+                    count = stats.recent1To7DaysCount,
+                    total = activeTotal,
+                    color = palette.activeFg
+                )
+                CohortBarRow(
+                    label = "Long-Term Detainees (> 7 days)",
+                    count = stats.longTermOver7DaysCount,
+                    total = activeTotal,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
             }
         }
 
@@ -372,109 +390,72 @@ fun StatisticsScreen(
 }
 
 @Composable
-private fun QueueLengthTrendCard(
+private fun QueueLengthTrendContent(
     ql: QueueLengthStats,
     lineColor: Color,
     meanColor: Color
 ) {
-    val palette = LocalStatusPalette.current
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (ql.recentSamples.size >= 2) {
+            QueueLengthSparkline(
+                ql = ql,
+                lineColor = lineColor,
+                meanColor = meanColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(110.dp)
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Queue Length & Shift Trend",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = "Min ${ql.minLength}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                ql.deltaFromPrevious?.let { delta ->
-                    val (bg, fg, label) = when {
-                        delta < 0 -> Triple(palette.imminentBg, palette.imminentFg, "↓ $delta vs last")
-                        delta > 0 -> Triple(palette.noGoBg, palette.noGoFg, "↑ +$delta vs last")
-                        else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Steady")
-                    }
-                    Surface(color = bg, shape = RoundedCornerShape(8.dp)) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = fg,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-
-            if (ql.recentSamples.size >= 2) {
-                QueueLengthSparkline(
-                    ql = ql,
-                    lineColor = lineColor,
-                    meanColor = meanColor,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(110.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Min ${ql.minLength}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Dashed line = Mean (${String.format(Locale.US, "%.1f", ql.meanLength)})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = meanColor
-                    )
-                    Text(
-                        text = "Peak ${ql.maxLength}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
                 Text(
-                    text = "Recording sample #${ql.sampleCount}. Keep Shift Mode enabled or refresh over time to plot the live queue length curve.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Dashed line = Mean (${String.format(Locale.US, "%.1f", ql.meanLength)})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = meanColor
+                )
+                Text(
+                    text = "Peak ${ql.maxLength}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-
-            HorizontalDivider()
-            StatRow(label = "Current Active Queue Length", value = "${ql.currentLength} detainees")
-            StatRow(
-                label = "Mean (Average) Queue Length",
-                value = String.format(Locale.US, "%.1f (n = %d polls)", ql.meanLength, ql.sampleCount)
+        } else {
+            Text(
+                text = "Recording sample #${ql.sampleCount}. Keep Shift Mode enabled or refresh over time to plot the live queue length curve.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            StatRow(
-                label = "Median Queue Length (50th %)",
-                value = String.format(Locale.US, "%.1f", ql.medianLength)
-            )
-            StatRow(
-                label = "Min – Peak Range (SD)",
-                value = "${ql.minLength}–${ql.maxLength} (±${String.format(Locale.US, "%.1f", ql.stdDevLength)})"
-            )
-            val trendText = when (val rate = ql.trendPerHour) {
-                null -> "Collecting ≥ 2 min of shift history"
-                else -> when {
-                    rate <= -0.5 -> String.format(Locale.US, "Draining (%.1f/hr)", rate)
-                    rate >= 0.5 -> String.format(Locale.US, "Growing (+%.1f/hr)", rate)
-                    else -> String.format(Locale.US, "Steady (%+.1f/hr)", abs(rate))
-                }
-            }
-            StatRow(label = "Net Queue Trend", value = trendText)
         }
+
+        HorizontalDivider()
+        StatRow(label = "Current Active Queue Length", value = "${ql.currentLength} detainees")
+        StatRow(
+            label = "Mean (Average) Queue Length",
+            value = String.format(Locale.US, "%.1f (n = %d polls)", ql.meanLength, ql.sampleCount)
+        )
+        StatRow(
+            label = "Median Queue Length (50th %)",
+            value = String.format(Locale.US, "%.1f", ql.medianLength)
+        )
+        StatRow(
+            label = "Min – Peak Range (SD)",
+            value = "${ql.minLength}–${ql.maxLength} (±${String.format(Locale.US, "%.1f", ql.stdDevLength)})"
+        )
+        val trendText = when (val rate = ql.trendPerHour) {
+            null -> "Collecting ≥ 2 min of shift history"
+            else -> when {
+                rate <= -0.5 -> String.format(Locale.US, "Draining (%.1f/hr)", rate)
+                rate >= 0.5 -> String.format(Locale.US, "Growing (+%.1f/hr)", rate)
+                else -> String.format(Locale.US, "Steady (%+.1f/hr)", abs(rate))
+            }
+        }
+        StatRow(label = "Net Queue Trend", value = trendText)
     }
 }
 

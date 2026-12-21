@@ -1,6 +1,8 @@
 package org.chicago.cookjailrelease.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
@@ -25,6 +29,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -321,28 +329,55 @@ fun VolunteerBreakCard(
             }
 
             if (showDetailedMetrics) {
+                var metricsExpanded by rememberSaveable { mutableStateOf(false) }
+                val metricFg = if (advisory.isPauseDetected || isOnBreak) accentFg else MaterialTheme.colorScheme.onSurface
                 HorizontalDivider(color = accentFg.copy(alpha = 0.2f))
-                BreakMetricRow(
-                    label = "Shift Monitoring Span",
-                    value = if (advisory.monitoringSpanMinutes > 0) "${advisory.monitoringSpanMinutes} min" else "Initial sync",
-                    fg = if (advisory.isPauseDetected || isOnBreak) accentFg else MaterialTheme.colorScheme.onSurface
-                )
-                BreakMetricRow(
-                    label = "Time Since Last Observed Discharge",
-                    value = advisory.minutesSinceLastDischarge?.let { "${it} min ago" } ?: "None observed in session",
-                    fg = if (advisory.isPauseDetected || isOnBreak) accentFg else MaterialTheme.colorScheme.onSurface
-                )
-                BreakMetricRow(
-                    label = "Board Quiet (No Status Changes)",
-                    value = advisory.minutesSinceLastBoardActivity?.let { "${it} min" } ?: "Collecting history",
-                    fg = if (advisory.isPauseDetected || isOnBreak) accentFg else MaterialTheme.colorScheme.onSurface
-                )
-                BreakMetricRow(
-                    label = "Earliest Active Exit Estimate",
-                    value = advisory.nearestExpectedExitMinutes?.let { "≥ $it min (max ${advisory.highestActiveProgressPercent}% progress)" }
-                        ?: "Clear (0 active)",
-                    fg = if (advisory.isPauseDetected || isOnBreak) accentFg else MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { metricsExpanded = !metricsExpanded }
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (metricsExpanded) "Hide Activity Details" else "Show Activity Details",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentFg
+                    )
+                    Icon(
+                        imageVector = if (metricsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (metricsExpanded) "Collapse activity details" else "Expand activity details",
+                        tint = accentFg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                AnimatedVisibility(visible = metricsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BreakMetricRow(
+                            label = "Shift Monitoring Span",
+                            value = if (advisory.monitoringSpanMinutes > 0) "${advisory.monitoringSpanMinutes} min" else "Initial sync",
+                            fg = metricFg
+                        )
+                        BreakMetricRow(
+                            label = "Time Since Last Observed Discharge",
+                            value = advisory.minutesSinceLastDischarge?.let { "${it} min ago" } ?: "None observed in session",
+                            fg = metricFg
+                        )
+                        BreakMetricRow(
+                            label = "Board Quiet (No Status Changes)",
+                            value = advisory.minutesSinceLastBoardActivity?.let { "${it} min" } ?: "Collecting history",
+                            fg = metricFg
+                        )
+                        BreakMetricRow(
+                            label = "Earliest Active Exit Estimate",
+                            value = advisory.nearestExpectedExitMinutes?.let { "≥ $it min (max ${advisory.highestActiveProgressPercent}% progress)" }
+                                ?: "Clear (0 active)",
+                            fg = metricFg
+                        )
+                    }
+                }
             }
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ fun ShiftMeshScreen(
     val palette = LocalStatusPalette.current
     val focusManager = LocalFocusManager.current
     var draft by remember { mutableStateOf("") }
+    var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     val isActive = mesh.transportState == MeshTransportState.ACTIVE
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -287,25 +289,18 @@ fun ShiftMeshScreen(
             }
 
             item(key = "mesh_privacy_banner") {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    modifier = Modifier.fillMaxWidth()
+                CollapsibleSectionCard(
+                    title = "Privacy Reminder",
+                    summary = "Public Bluetooth range • Watchlists are never sent",
+                    expanded = expandPrivacy,
+                    onToggle = { expandPrivacy = !expandPrivacy },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Privacy Reminder",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Nearby Bluetooth messages are public to anyone within Bluetooth range. Never share private names or case details here. Your pinned Watchlist and notes stay strictly on your phone and are never broadcast.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Nearby Bluetooth messages are public to anyone within Bluetooth range. Never share private names or case details here. Your pinned Watchlist and notes stay strictly on your phone and are never broadcast.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

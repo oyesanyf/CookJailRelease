@@ -5,8 +5,17 @@ import CookJailReleaseCore
 struct StatisticsView: View {
     @ObservedObject var viewModel: DischargeViewModel
     @Environment(\.colorScheme) private var colorScheme
+    @State private var expandTrend = false
+    @State private var expandWait = false
+    @State private var expandPace = false
+    @State private var expandEmpirical = false
+    @State private var expandStages = false
+    @State private var expandCohorts = false
 
     private var palette: StatusPalette { StatusPalette.forColorScheme(colorScheme) }
+    private var anyCollapsed: Bool {
+        !expandTrend || !expandWait || !expandPace || !expandEmpirical || !expandStages || !expandCohorts
+    }
 
     var body: some View {
         Group {
@@ -32,6 +41,17 @@ struct StatisticsView: View {
                             onStartBreak: { mins in viewModel.startVolunteerBreak(minutes: mins) },
                             onEndBreak: { viewModel.endVolunteerBreak() }
                         )
+                        ExpandCollapseAllRow(
+                            label: "Analytics • Tap any card to expand",
+                            anyCollapsed: anyCollapsed
+                        ) { expandAll in
+                            expandTrend = expandAll
+                            expandWait = expandAll
+                            expandPace = expandAll
+                            expandEmpirical = expandAll
+                            expandStages = expandAll
+                            expandCohorts = expandAll
+                        }
                         queueLengthTrendCard(ql: stats.queueLengthStats)
                         waitEstimatesCard(stats: stats)
                         paceAndClearanceCard(stats: stats)
@@ -66,25 +86,21 @@ struct StatisticsView: View {
     }
 
     private func queueLengthTrendCard(ql: QueueLengthStats) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Queue Length & Shift Trend")
-                    .font(.headline.bold())
-                Spacer()
-                if let delta = ql.deltaFromPrevious {
-                    let (bg, fg, label): (Color, Color, String) = delta < 0
-                        ? (palette.imminentBg, palette.imminentFg, "↓ \(delta) vs last")
-                        : (delta > 0 ? (palette.noGoBg, palette.noGoFg, "↑ +\(delta) vs last") : (palette.cardAltBg, .secondary, "Steady"))
-                    Text(label)
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(bg)
-                        .foregroundColor(fg)
-                        .cornerRadius(8)
-                }
-            }
-
+        let badge: (label: String, bg: Color, fg: Color)? = ql.deltaFromPrevious.map { delta in
+            if delta < 0 { return ("↓ \(delta)", palette.imminentBg, palette.imminentFg) }
+            if delta > 0 { return ("↑ +\(delta)", palette.noGoBg, palette.noGoFg) }
+            return ("Steady", palette.cardAltBg, .secondary)
+        }
+        return CollapsibleSectionCard(
+            title: "Queue Length & Shift Trend",
+            summary: String(format: "Now %d • Avg %.1f • Peak %d", ql.currentLength, ql.meanLength, ql.maxLength),
+            isExpanded: $expandTrend,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border,
+            badgeText: badge?.label,
+            badgeBg: badge?.bg,
+            badgeFg: badge?.fg
+        ) {
             if ql.recentSamples.count >= 2 {
                 Chart {
                     ForEach(Array(ql.recentSamples.enumerated()), id: \.offset) { idx, sample in
@@ -139,58 +155,69 @@ struct StatisticsView: View {
             statRow("Min – Peak Range (SD)", String(format: "%d–%d (±%.1f)", ql.minLength, ql.maxLength, ql.stdDevLength))
             statRow("Net Queue Trend", formatTrend(ql.trendPerHour))
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private func waitEstimatesCard(stats: QueueStatistics) -> some View {
         let holdLabel = stats.noGoHoldCount == 1 ? "1 NO GO hold" : "\(stats.noGoHoldCount) NO GO holds"
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Cross-Sectional Wait Estimates")
-                .font(.headline.bold())
+        return CollapsibleSectionCard(
+            title: "Cross-Sectional Wait Estimates",
+            summary: "Mean \(Int(stats.meanEstimatedWaitMin))m • Median \(Int(stats.medianEstimatedWaitMin))m • IQR \(stats.iqrLowMin)–\(stats.iqrHighMin)m",
+            isExpanded: $expandWait,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             Text("Computed strictly across \(stats.totalActivelyReleasingCount) actively releasing detainees (\(holdLabel) and \(stats.dischargedOnBoardCount) discharged excluded).")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            Divider()
             statRow("Mean Est. Wait", String(format: "%d min (%.1f hrs)", Int(stats.meanEstimatedWaitMin), stats.meanEstimatedWaitMin / 60.0))
             statRow("Median Wait (50th %)", "\(Int(stats.medianEstimatedWaitMin)) min")
             statRow("Typical Spread (IQR 25–75%)", "\(stats.iqrLowMin)–\(stats.iqrHighMin) min")
             statRow("Std. Deviation (SD)", "±\(Int(stats.stdDevEstimatedWaitMin)) min")
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private func paceAndClearanceCard(stats: QueueStatistics) -> some View {
+        let etaShort: String
         let etaText: String
         if stats.totalActivelyReleasingCount == 0 {
+            etaShort = "Clear"
             etaText = "Clear now (0 active)"
         } else if let hrs = stats.estimatedClearanceHours {
+            etaShort = String(format: "~%.1fh ETA", hrs)
             etaText = String(format: "~%.1f hrs at current pace", hrs)
         } else {
+            etaShort = "Paused"
             etaText = "Paused (0/hr observed)"
         }
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Release Pace & Queue Clearance")
-                .font(.headline.bold())
-            Divider()
+        return CollapsibleSectionCard(
+            title: "Release Pace & Queue Clearance",
+            summary: "\(stats.releasesLastHour)/hr • \(etaShort) • \(stats.noGoHoldRatePercent)% NO GO",
+            isExpanded: $expandPace,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             statRow("Releases Observed (Last 60m)", "\(stats.releasesLastHour) discharged")
             statRow("Releases Observed (Last 3h)", "\(stats.releasesLast3Hours) discharged")
             statRow("Est. Queue Clearance (ETA)", etaText)
             statRow("NO GO / Hold Rate", "\(stats.noGoHoldRatePercent)% (\(stats.noGoHoldCount) of \(stats.totalActivelyReleasingCount + stats.noGoHoldCount) non-discharged)")
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private func empiricalTurnaroundCard(stats: QueueStatistics) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Observed Shift Turnaround (72h On-Device)")
-                .font(.headline.bold())
+        let empSummary: String
+        if stats.observedCompletedCount > 0, let obsMean = stats.observedMeanDurationMin {
+            empSummary = "n = \(stats.observedCompletedCount) • Observed mean \(Int(obsMean))m"
+        } else {
+            empSummary = "Tracking \(viewModel.trackedObservationsCount) booking(s) on-device"
+        }
+        return CollapsibleSectionCard(
+            title: "Observed Shift Turnaround (72h)",
+            summary: empSummary,
+            isExpanded: $expandEmpirical,
+            backgroundColor: palette.cardAltBg,
+            borderColor: palette.border
+        ) {
             if stats.observedCompletedCount > 0,
                let obsMean = stats.observedMeanDurationMin,
                let obsMedian = stats.observedMedianDurationMin {
@@ -209,17 +236,23 @@ struct StatisticsView: View {
                     .foregroundColor(.secondary)
             }
         }
-        .padding(16)
-        .background(palette.cardAltBg)
-        .cornerRadius(14)
     }
 
     private func stageBreakdownCard(stats: QueueStatistics) -> some View {
         let denom = Double(max(stats.totalBoardCount, 1))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Board Stage Breakdown (\(stats.totalBoardCount) Total)")
-                .font(.headline.bold())
-            Divider()
+        let topSummary: String
+        if let top = stats.allStageBreakdown.first {
+            topSummary = "Top: \(top.stage) (\(top.count)) • \(stats.allStageBreakdown.count) stage(s)"
+        } else {
+            topSummary = "No entries on board"
+        }
+        return CollapsibleSectionCard(
+            title: "Board Stage Breakdown (\(stats.totalBoardCount) Total)",
+            summary: topSummary,
+            isExpanded: $expandStages,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             if stats.allStageBreakdown.isEmpty {
                 Text("No entries on board.")
                     .font(.caption)
@@ -248,27 +281,24 @@ struct StatisticsView: View {
                 }
             }
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private func cohortAgeCard(stats: QueueStatistics) -> some View {
         let denom = Double(max(stats.totalActivelyReleasingCount, 1))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Intake Cohort Age Breakdown (Active Queue)")
-                .font(.headline.bold())
+        return CollapsibleSectionCard(
+            title: "Intake Cohort Age Breakdown",
+            summary: "Same-day \(stats.sameDayCount) (\(stats.sameDayPercent)%) • 1–7d: \(stats.recent1To7DaysCount) • >7d: \(stats.longTermOver7DaysCount)",
+            isExpanded: $expandCohorts,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             Text("Parsed from Cook County YYYYMMDD booking prefixes. Long-term detainees often require additional property and warrant clearance.")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            Divider()
             cohortBarRow("Same-Day Intakes (0d)", count: stats.sameDayCount, denom: denom, color: palette.imminentFg)
             cohortBarRow("Recent Intakes (1–7 days)", count: stats.recent1To7DaysCount, denom: denom, color: palette.activeFg)
             cohortBarRow("Long-Term Detainees (> 7 days)", count: stats.longTermOver7DaysCount, denom: denom, color: palette.accentAmber)
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private func cohortBarRow(_ label: String, count: Int, denom: Double, color: Color) -> some View {

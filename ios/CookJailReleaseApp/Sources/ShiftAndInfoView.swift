@@ -9,12 +9,28 @@ struct ShiftAndInfoView: View {
 
     @State private var newBooking = ""
     @State private var newNote = ""
+    @State private var expandControls = true
+    @State private var expandAlerts = false
+    @State private var expandWatchlist = false
+    @State private var expandSources = false
 
     private var palette: StatusPalette { StatusPalette.forColorScheme(colorScheme) }
+    private var anyCollapsed: Bool {
+        !expandControls || !expandAlerts || !expandWatchlist || !expandSources
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
+                ExpandCollapseAllRow(
+                    label: "Settings & Info • Tap any section to expand",
+                    anyCollapsed: anyCollapsed
+                ) { expandAll in
+                    expandControls = expandAll
+                    expandAlerts = expandAll
+                    expandWatchlist = expandAll
+                    expandSources = expandAll
+                }
                 shiftControlsCard
                 alertsCard
                 watchlistCard
@@ -27,11 +43,14 @@ struct ShiftAndInfoView: View {
     }
 
     private var shiftControlsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Overnight Shift Controls")
-                .font(.headline.bold())
-            Divider()
-
+        let syncLabel = viewModel.preferences.autoRefreshEnabled ? "3-min Sync ON" : "Manual Sync"
+        return CollapsibleSectionCard(
+            title: "Overnight Shift Controls",
+            summary: "\(syncLabel) • \(viewModel.preferences.themePreference.displayName)",
+            isExpanded: $expandControls,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             Toggle(isOn: Binding(
                 get: { viewModel.preferences.autoRefreshEnabled },
                 set: { viewModel.setAutoRefresh($0) }
@@ -71,16 +90,25 @@ struct ShiftAndInfoView: View {
             }
             .pickerStyle(.segmented)
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private var alertsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Local Notification Alerts")
-                .font(.headline.bold())
+        let enabledAlerts = [
+            viewModel.preferences.notifyWatchlistChanges,
+            viewModel.preferences.notifyImminentReleases,
+            viewModel.preferences.notifyQueueCleared
+        ].filter { $0 }.count
+        let summary = viewModel.notificationsAuthorized
+            ? "\(enabledAlerts)/3 local alerts enabled"
+            : "Permission needed • \(enabledAlerts)/3 enabled"
 
+        return CollapsibleSectionCard(
+            title: "Local Notification Alerts",
+            summary: summary,
+            isExpanded: $expandAlerts,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             if !viewModel.notificationsAuthorized {
                 Button {
                     Task { await viewModel.requestNotificationPermission() }
@@ -90,8 +118,6 @@ struct ShiftAndInfoView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-
-            Divider()
 
             Toggle(isOn: Binding(
                 get: { viewModel.preferences.notifyWatchlistChanges },
@@ -132,9 +158,6 @@ struct ShiftAndInfoView: View {
                 }
             }
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private var watchlistCard: some View {
@@ -142,10 +165,17 @@ struct ShiftAndInfoView: View {
             (viewModel.snapshot?.records ?? []).map { ($0.bookingNumber, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let watchSummary = viewModel.watchlist.isEmpty
+            ? "Tap to pin a booking number for alerts"
+            : "\(viewModel.watchlist.count) pinned • Tap to view or add"
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Pinned Booking Watchlist (\(viewModel.watchlist.count))")
-                .font(.headline.bold())
+        return CollapsibleSectionCard(
+            title: "Pinned Booking Watchlist (\(viewModel.watchlist.count))",
+            summary: watchSummary,
+            isExpanded: $expandWatchlist,
+            backgroundColor: palette.cardBg,
+            borderColor: palette.border
+        ) {
             Text("Add a booking number even before it appears on the discharge board.")
                 .font(.caption)
                 .foregroundColor(.secondary)
@@ -207,15 +237,16 @@ struct ShiftAndInfoView: View {
                 }
             }
         }
-        .padding(16)
-        .background(palette.cardBg)
-        .cornerRadius(14)
     }
 
     private var disclaimerAndSourcesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Official Sources & Government Disclaimer")
-                .font(.headline.bold())
+        CollapsibleSectionCard(
+            title: "Official Sources & Government Disclaimer",
+            summary: "Independent community tool — not affiliated with Cook County Sheriff's Office",
+            isExpanded: $expandSources,
+            backgroundColor: palette.cardAltBg,
+            borderColor: palette.border
+        ) {
             Text("Cook County Release Monitor is an independent community support tool built for volunteers and families waiting outside 2700 S. California Ave (Division 5). It is NOT affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity.")
                 .font(.caption)
             Text("All status data is read directly from the public Cook County Sheriff's Office Detainee Discharge Tracker. Zero personal data is collected; watchlists and observation history stay strictly on your iPhone. Optional Nearby Bluetooth Chat (off by default) uses ephemeral shift IDs and never transmits watchlists.")
@@ -239,10 +270,6 @@ struct ShiftAndInfoView: View {
                     .foregroundColor(.secondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(palette.cardAltBg)
-        .cornerRadius(14)
     }
 
     private func linkButton(_ title: String, url: String) -> some View {
