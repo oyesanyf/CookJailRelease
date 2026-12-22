@@ -1,0 +1,460 @@
+mod analytics;
+mod models;
+mod parser;
+mod report;
+mod scraper_client;
+mod service;
+mod state;
+mod storage;
+mod web_server;
+
+use crate::scraper_client::DischargeRepository;
+use crate::service::{
+    open_desktop_app_window, probe_local_service, run_as_windows_service, DEFAULT_PORT,
+};
+use crate::state::AppRuntime;
+use crate::storage::LocalDataStore;
+use crate::web_server::run_http_server;
+use std::sync::Arc;
+use tracing_subscriber::EnvFilter;
+
+fn parse_port(args: &[String]) -> u16 {
+    for idx in 0..args.len() {
+        if args[idx] == "--port" {
+            if let Some(val) = args.get(idx + 1) {
+                if let Ok(p) = val.parse::<u16>() {
+                    if p >= 1024 {
+                        return p;
+                    }
+                }
+            }
+        }
+    }
+    DEFAULT_PORT
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .init();
+
+    let args: Vec<String> = std::env::args().collect();
+    let port = parse_port(&args);
+
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("Cook County Release Monitor {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Cook County Release Monitor {} (Windows Service & Desktop App)\n\
+             Usage:\n\
+               cook-jail-release-windows.exe              Open desktop dashboard (connects to service or runs local server)\n\
+               cook-jail-release-windows.exe --service    Run as Windows Service (CookJailReleaseService)\n\
+               cook-jail-release-windows.exe --server     Run foreground local server on http://127.0.0.1:<port>\n\
+               cook-jail-release-windows.exe --check-once Fetch live Cook County discharge board once and print summary\n\
+               cook-jail-release-windows.exe --port <N>   Override loopback HTTP port (default: {DEFAULT_PORT})",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--service") {
+        if let Err(err) = run_as_windows_service(port) {
+            eprintln!("Service error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+
+    if args.iter().any(|a| a == "--check-once") {
+        let code = rt.block_on(async {
+            let store = LocalDataStore::new(LocalDataStore::default_dir(false));
+            let repo = DischargeRepository::new(store);
+            match repo.fetch_full_queue_snapshot().await {
+                Ok(snap) => {
+                    let st = &snap.statistics;
+                    println!(
+                        "LIVE CCSO OK: pages={}, total={}, imminent={}, reviewing={}, noGo={}, discharged={}, syncMs={}, boardClock={}",
+                        snap.total_pages_fetched,
+                        st.total_board_count,
+                        st.imminent_count,
+                        st.active_processing_count,
+                        st.no_go_hold_count,
+                        st.discharged_on_board_count,
+                        snap.sync_duration_ms,
+                        snap.official_board_timestamp.as_deref().unwrap_or("n/a")
+                    );
+                    0
+                }
+                Err(e) => {
+                    eprintln!("LIVE CCSO FAILED: {e}");
+                    1
+                }
+            }
+        });
+        std::process::exit(code);
+    }
+
+    let foreground_server_only = args.iter().any(|a| a == "--server");
+
+    rt.block_on(async move {
+        if !foreground_server_only && probe_local_service(port).await {
+            // Windows Service (or existing local server) is already running -> open app window immediately!
+            open_desktop_app_window(port);
+            return;
+        }
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let store = LocalDataStore::new(LocalDataStore::default_dir(false));
+        let app_rt = AppRuntime::new(store, false);
+
+        let bg_handle = tokio::spawn(Arc::clone(&app_rt).run_background_loop(shutdown_rx.clone()));
+        let server_rt = Arc::clone(&app_rt);
+        let server_rx = shutdown_rx.clone();
+        let server_handle = tokio::spawn(async move {
+            if let Err(e) = run_http_server(server_rt, port, server_rx).await {
+                eprintln!("{e}");
+            }
+        });
+
+        // Wait briefly for loopback listener then launch desktop app window if interactive
+        if !foreground_server_only {
+            for _ in 0..10 {
+                if probe_local_service(port).await {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            }
+            open_desktop_app_window(port);
+        } else {
+            println!("Cook County Release Monitor listening on http://127.0.0.1:{port}/");
+        }
+
+        let _ = tokio::signal::ctrl_c().await;
+        let _ = shutdown_tx.send(true);
+        let _ = server_handle.await;
+        let _ = bg_handle.await;
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analytics::QueueAnalyticsEngine;
+    use crate::models::{BreakWindowStatus, DischargeCategory};
+    use crate::parser::{
+        build_records, extract_embedded_discharge_iframe_url, is_allowed_iframe_target,
+        parse_board_page, parse_intake_cohort, OFFICIAL_PORTAL_URL,
+    };
+    use axum::extract::Query;
+    use axum::response::Html;
+    use axum::routing::get;
+    use axum::Router;
+    use chrono::NaiveDate;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn sample_four_column_html(page: usize, total_pages: usize) -> String {
+        let mut pager = String::new();
+        for p in 1..=total_pages {
+            pager.push_str(&format!("<button data-page=\"{p}\">{p}</button>"));
+        }
+        format!(
+            r#"<!doctype html>
+            <html><body>
+            <h5>Tuesday, December 22, 2026 4:10 PM</h5>
+            <table><tbody>
+              <tr>
+                <td><div class="progress-bar" aria-valuenow="75" style="width: 100%"></div></td>
+                <td>2026122200{page}</td>
+                <td>Being Discharged</td>
+                <td>NO</td>
+              </tr>
+              <tr>
+                <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
+                <td>2026121501{page}</td>
+                <td>Reviewing for Discharge</td>
+                <td>NO</td>
+              </tr>
+              <tr>
+                <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
+                <td>2025060402{page}</td>
+                <td>NO GO - Other Case</td>
+                <td>NO</td>
+              </tr>
+            </tbody></table>
+            <div class="mvc-grid-pager">{pager}</div>
+            </body></html>"#
+        )
+    }
+
+    #[test]
+    fn parser_extracts_inline_progress_width_and_ignores_hardcoded_aria_valuenow() {
+        let html = sample_four_column_html(1, 3);
+        let parsed = parse_board_page(&html, 1);
+        assert!(parsed.has_table);
+        assert_eq!(parsed.max_visible_page, 3);
+        assert_eq!(
+            parsed.official_timestamp.as_deref(),
+            Some("Tuesday, December 22, 2026 4:10 PM")
+        );
+        assert_eq!(parsed.rows.len(), 3);
+        assert_eq!(parsed.rows[0].progress_percent, 100);
+        assert_eq!(parsed.rows[1].progress_percent, 0);
+
+        let now_ms = 1_797_977_400_000i64;
+        let records = build_records(parsed.rows, now_ms);
+        assert_eq!(records[0].category, DischargeCategory::Imminent);
+        assert_eq!(records[0].priority_rank, Some(1));
+        assert_eq!(records[1].category, DischargeCategory::ActiveProcessing);
+        assert_eq!(records[1].priority_rank, Some(2));
+        assert_eq!(records[2].category, DischargeCategory::NoGoHold);
+        assert_eq!(records[2].priority_rank, None);
+    }
+
+    #[test]
+    fn parser_validates_iframe_host_fail_closed() {
+        assert!(is_allowed_iframe_target(
+            "https://detaineedischargeex.ccsheriff.org/",
+            OFFICIAL_PORTAL_URL
+        ));
+        assert!(!is_allowed_iframe_target(
+            "http://detaineedischargeex.ccsheriff.org/",
+            OFFICIAL_PORTAL_URL
+        ));
+        assert!(!is_allowed_iframe_target(
+            "https://evil.example.com/DetaineeDischarge",
+            OFFICIAL_PORTAL_URL
+        ));
+
+        let portal = r#"<div id="detainee-discharge-iframe"><iframe src="https://detaineedischargeex.ccsheriff.org/"></iframe></div>"#;
+        assert_eq!(
+            extract_embedded_discharge_iframe_url(portal, OFFICIAL_PORTAL_URL).as_deref(),
+            Some("https://detaineedischargeex.ccsheriff.org/")
+        );
+    }
+
+    #[test]
+    fn intake_cohort_handles_valid_and_invalid_prefixes() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        assert_eq!(
+            parse_intake_cohort("20261222001", today),
+            (Some("2026-12-22".to_string()), Some(0))
+        );
+        assert_eq!(
+            parse_intake_cohort("20261219001", today),
+            (Some("2026-12-19".to_string()), Some(3))
+        );
+        assert_eq!(parse_intake_cohort("99999999001", today), (None, None));
+    }
+
+    #[test]
+    fn analytics_break_advisor_and_cold_start_pace() {
+        let engine = QueueAnalyticsEngine::default();
+        let t0 = 1_797_977_400_000i64;
+        // Pre-existing Discharged row on cold start must NOT inflate releases_last_hour
+        let html = r#"<table><tbody>
+            <tr><td><div class="progress-bar" style="width: 100%"></div></td><td>20261222099</td><td>Discharged</td><td>YES</td></tr>
+            <tr><td><div class="progress-bar" style="width: 0%"></div></td><td>20261222001</td><td>NO GO - Other Case</td><td>NO</td></tr>
+        </tbody></table>"#;
+        let records = build_records(parse_board_page(html, 1).rows, t0);
+        let res = engine.record_and_compute(&records, &HashMap::new(), t0, &[]);
+        assert_eq!(res.statistics.releases_last_hour, 0);
+        assert_eq!(res.statistics.total_actively_releasing_count, 0);
+        assert_eq!(
+            res.statistics.break_advisory.status,
+            BreakWindowStatus::ExtendedBreakQueueClear
+        );
+        assert!(res.statistics.break_advisory.is_pause_detected);
+    }
+
+    #[tokio::test]
+    async fn end_to_end_portal_iframe_discovery_xhr_paging_and_api_security_headers() {
+        // Spin up local HTTP server simulating CCSO portal + embedded 2-page board iframe
+        let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = mock_listener.local_addr().unwrap().port();
+        let mock_base = format!("http://127.0.0.1:{mock_port}");
+
+        let mock_app = Router::new()
+            .route(
+                "/DetaineeDischarge",
+                get(move || async move {
+                    Html(format!(
+                        r#"<html><body><div id="detainee-discharge-iframe"><iframe src="http://127.0.0.1:{mock_port}/board"></iframe></div></body></html>"#
+                    ))
+                }),
+            )
+            .route(
+                "/board",
+                get(|Query(params): Query<HashMap<String, String>>| async move {
+                    let page: usize = params
+                        .get("page")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(1);
+                    Html(sample_four_column_html(page, 2))
+                }),
+            );
+
+        tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_app).await;
+        });
+
+        let tmp_dir: PathBuf = std::env::temp_dir().join(format!(
+            "ccrm_win_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let store = LocalDataStore::new(tmp_dir.clone());
+        let repo = DischargeRepository::with_portal_url(
+            store.clone(),
+            format!("{mock_base}/DetaineeDischarge"),
+        );
+
+        let runtime = AppRuntime::with_repo(store, repo, false);
+        let snap = runtime.refresh_queue().await.expect("live mock sync");
+        assert_eq!(snap.total_pages_fetched, 2);
+        assert_eq!(snap.statistics.total_board_count, 6);
+        assert_eq!(snap.statistics.imminent_count, 2);
+        assert_eq!(snap.statistics.active_processing_count, 2);
+        assert_eq!(snap.statistics.no_go_hold_count, 2);
+
+        // Spin up our own web server and verify API + Modern Web Guidance security headers
+        let api_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_port = api_listener.local_addr().unwrap().port();
+        let router = web_server::build_router(Arc::clone(&runtime));
+        tokio::spawn(async move {
+            let _ = axum::serve(api_listener, router).await;
+        });
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(format!("http://127.0.0.1:{api_port}/"))
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success());
+        assert_eq!(
+            resp.headers().get("x-frame-options").unwrap(),
+            "DENY"
+        );
+        assert_eq!(
+            resp.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
+        assert!(resp
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'"));
+
+        // Verify embedded CSS and JS assets serve cleanly with zero-innerHTML UI
+        let css_resp = client
+            .get(format!("http://127.0.0.1:{api_port}/app.css"))
+            .send()
+            .await
+            .unwrap();
+        assert!(css_resp.status().is_success());
+        let js_resp = client
+            .get(format!("http://127.0.0.1:{api_port}/app.js"))
+            .send()
+            .await
+            .unwrap();
+        assert!(js_resp.status().is_success());
+        let js_body = js_resp.text().await.unwrap();
+        assert!(!js_body.contains(".innerHTML"));
+
+        // Verify health, state, watchlist, break timer, and shift report endpoints
+        let health_txt = client
+            .get(format!("http://127.0.0.1:{api_port}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let health: serde_json::Value = serde_json::from_str(&health_txt).unwrap();
+        assert_eq!(health["ok"], true);
+        assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
+
+        let watch_txt = client
+            .post(format!("http://127.0.0.1:{api_port}/api/watchlist"))
+            .header("content-type", "application/json")
+            .body(r#"{"bookingNumber":"20261222001","note":"Div 5 family"}"#)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let watch_state: serde_json::Value = serde_json::from_str(&watch_txt).unwrap();
+        assert_eq!(watch_state["watchlist"].as_array().unwrap().len(), 1);
+
+        let report_txt = client
+            .get(format!("http://127.0.0.1:{api_port}/api/report"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(report_txt.contains("Cook County Release Shift Report"));
+        assert!(report_txt.contains("#20261222001"));
+
+        let brk_txt = client
+            .post(format!("http://127.0.0.1:{api_port}/api/break/start"))
+            .header("content-type", "application/json")
+            .body(r#"{"minutes":20}"#)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let brk_state: serde_json::Value = serde_json::from_str(&brk_txt).unwrap();
+        assert_eq!(brk_state["activeBreak"]["totalMinutes"], 20);
+
+        let after_end_txt = client
+            .post(format!("http://127.0.0.1:{api_port}/api/break/end"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let after_end: serde_json::Value = serde_json::from_str(&after_end_txt).unwrap();
+        assert!(after_end["activeBreak"].is_null());
+
+        let after_del_txt = client
+            .delete(format!("http://127.0.0.1:{api_port}/api/watchlist/20261222001"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let after_del: serde_json::Value = serde_json::from_str(&after_del_txt).unwrap();
+        assert_eq!(after_del["watchlist"].as_array().unwrap().len(), 0);
+
+        // Verify cross-site POST mutation is rejected with 403
+        let cross_site = client
+            .post(format!("http://127.0.0.1:{api_port}/api/refresh"))
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cross_site.status().as_u16(), 403);
+
+        let _ = std::fs::remove_dir_all(tmp_dir);
+    }
+}

@@ -1,0 +1,92 @@
+<!--
+  Cook County Release Monitor — WiX v5 MSI Installer
+  Zero-Touch PATH Law: NEVER adds or modifies any <Environment> / PATH registry keys.
+  Installs cook-jail-release-windows.exe, registers and starts CookJailReleaseService,
+  and creates clean Start Menu and Desktop shortcuts.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Cook County Release Monitor"
+    Manufacturer="Cook County Release Monitor Contributors"
+    Version="1.3.0.0"
+    UpgradeCode="9A4E82C6-3B2F-4E91-8D41-6C5B9E74F201"
+    Scope="perMachine"
+    InstallerVersion="500">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Cook County Release Monitor is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="assets\app_icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/oyesanyf/CookJailRelease" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/oyesanyf/CookJailRelease" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Cook County Release Monitor" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Cook County Release Monitor" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutableAndService" Guid="4B7F1E20-88C4-4A19-9D52-1E7C3A9B4D02">
+        <File
+          Id="CookJailReleaseExe"
+          Source="target\release\cook-jail-release-windows.exe"
+          KeyPath="yes" />
+
+        <ServiceInstall
+          Id="CookJailReleaseServiceInstall"
+          Name="CookJailReleaseService"
+          DisplayName="Cook County Release Monitor Service"
+          Description="Independent background monitoring service for the public Cook County Sheriff's Office Detainee Discharge Tracker (http://127.0.0.1:47390)."
+          Type="ownProcess"
+          Start="auto"
+          ErrorControl="normal"
+          Arguments="--service"
+          Account="LocalSystem" />
+
+        <ServiceControl
+          Id="CookJailReleaseServiceControl"
+          Name="CookJailReleaseService"
+          Start="install"
+          Stop="both"
+          Remove="uninstall"
+          Wait="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents">
+      <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="7E2C9A41-55B1-4F23-A811-2D6B8E9C1F03">
+        <Shortcut
+          Id="ApplicationStartMenuShortcut"
+          Name="Cook County Release Monitor"
+          Description="Open Cook County Release Monitor dashboard (Division 5)"
+          Target="[INSTALLFOLDER]cook-jail-release-windows.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="AppIcon.ico" />
+        <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\CookCountyReleaseMonitor" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="8F3D0B52-66C2-4034-B922-3E7C9F0D2A04">
+        <Shortcut
+          Id="ApplicationDesktopShortcut"
+          Name="Cook County Release Monitor"
+          Description="Open Cook County Release Monitor dashboard (Division 5)"
+          Target="[INSTALLFOLDER]cook-jail-release-windows.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="AppIcon.ico" />
+        <RegistryValue Root="HKCU" Key="Software\CookCountyReleaseMonitor" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Cook County Release Monitor (Service &amp; Desktop App)" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Package>
+</Wix>

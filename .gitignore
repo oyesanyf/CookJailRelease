@@ -33,3 +33,9 @@ DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+# Windows / Rust / WiX generated artifacts
+windows/target/
+windows/dist/
+*.msi
+*.wixpdb

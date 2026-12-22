@@ -1,16 +1,17 @@
-# Cook County Release Monitor (Android & iOS)
+# Cook County Release Monitor (Android, iOS & Windows)
 
 > [!IMPORTANT]
 > **New Version Available — Update to `v1.3.0`!**
-> If you are using an older version (`v1.0.0`, `v1.1.0`, `v1.2.0`, or `v1.2.1`), please update to **`v1.3.0`** for cleaner, collapsible pages across every tab (Queue, Stats, Nearby, and Shift), automatic volunteer break announcements in Nearby Bluetooth Chat, the fixed full-height Official Portal viewer, and the Volunteer Break Window Advisor.
+> If you are using an older version (`v1.0.0`, `v1.1.0`, `v1.2.0`, or `v1.2.1`), please update to **`v1.3.0`** for cleaner, collapsible pages across every tab (Queue, Stats, Nearby, and Shift), automatic volunteer break announcements in Nearby Bluetooth Chat, the fixed full-height Official Portal viewer, the Volunteer Break Window Advisor, and the new native **Windows Desktop App & Windows Service (`.msi`)**.
 >
 > **No uninstall needed** — installing `v1.3.0` updates in place and keeps your saved watchlist, settings, and shift history intact.
 >
 > - **Android Update (Signed APK, 1.90 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk
 > - **iPhone Update (`.ipa`, 910 KB via Sideloadly / AltStore):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
-> - **All `v1.3.0` Packages & Release Notes (APK, Play Store AAB, IPA, Simulator, SHA256SUMS):** https://github.com/oyesanyf/CookJailRelease/releases/tag/v1.3.0
+> - **Windows Desktop & Service Installer (`.msi`, x64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.msi
+> - **All `v1.3.0` Packages & Release Notes (APK, Play Store AAB, IPA, Windows MSI/EXE, SHA256SUMS):** https://github.com/oyesanyf/CookJailRelease/releases/tag/v1.3.0
 
-An independent, privacy-first **Android & iPhone (iOS)** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
+An independent, privacy-first **Android, iPhone (iOS), and Windows** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
 
 > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. All live status data is read directly from the public [Cook County Sheriff's Office Detainee Discharge Tracker](https://iic.ccsheriff.org/DetaineeDischarge).
 
@@ -93,6 +94,43 @@ To let anyone on iPhone install with a simple link (no computer, no 7-day limit)
 2. Open `ios/CookJailRelease.xcodeproj` in Xcode, select your paid Developer Team under **Signing & Capabilities**, choose **Product → Archive**, and upload to **App Store Connect**.
 3. Create a **TestFlight Public Link** (up to 10,000 iPhone testers) or submit for **Apple App Store** review using the compliance checklist in [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md).
 
+## Download & Install on Windows (`.msi` Installer + Windows Service)
+
+Works on **Windows 10 and Windows 11 (64-bit / x64)** with **zero runtime dependencies** (built natively in Rust — no .NET, Java, or Python required).
+
+- **Windows Installer + Background Service (`v1.3.0` `.msi`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.msi
+- **Portable No-Install Executable (`v1.3.0` `.exe`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.exe
+- **Windows SHA-256 Checksums:** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/SHA256SUMS-windows.txt
+
+### Step-by-Step Windows Install
+
+1. **Download `CookCountyReleaseMonitor-v1.3.0-windows-x64.msi`** from the link above.
+2. **Double-click the `.msi` file** and approve the Windows Installer prompt.
+   - *(Because this is an independent, community-built open-source release without a paid commercial Authenticode certificate yet, Windows Defender SmartScreen may show "Windows protected your PC" — click **More info** → **Run anyway**. Note: Windows 11 PCs with **Smart App Control** turned **On** block all unsigned executables unless built/signed with a trusted code-signing certificate.)*
+3. **Automatic Windows Service Setup:** The installer automatically:
+   - Installs `cook-jail-release-windows.exe` to `C:\Program Files\Cook County Release Monitor\` (never modifies your system or user `PATH`).
+   - Registers and starts the **`CookJailReleaseService`** Windows Service (`Startup type: Automatic`), which continuously monitors `https://iic.ccsheriff.org/DetaineeDischarge` every 3 minutes and stores 72-hour turnaround history strictly locally under `%ProgramData%\CookCountyReleaseMonitor\`.
+   - Creates **Start Menu** and **Desktop** shortcuts named **Cook County Release Monitor**.
+4. **Open the Dashboard:** Click the **Cook County Release Monitor** Desktop or Start Menu shortcut (or visit `http://127.0.0.1:47390/` in any browser). The local dashboard binds strictly to loopback (`127.0.0.1:47390`) and is never exposed to the network.
+
+### Managing the Windows Service & CLI Modes
+
+```powershell
+# Check Windows Service status
+Get-Service CookJailReleaseService
+
+# Restart or stop the background service (Run PowerShell as Administrator)
+Restart-Service CookJailReleaseService
+Stop-Service CookJailReleaseService
+
+# CLI modes supported by cook-jail-release-windows.exe
+cook-jail-release-windows.exe              # Launch standalone desktop dashboard window
+cook-jail-release-windows.exe --service    # Run under Windows Service Control Manager (SCM)
+cook-jail-release-windows.exe --server     # Run foreground local server on http://127.0.0.1:47390
+cook-jail-release-windows.exe --check-once # One-shot live check against CCSO discharge board
+cook-jail-release-windows.exe --port 48000 # Override default loopback port (47390)
+```
+
 ## Key Features
 
 - **Portal-First CCSO `MvcGrid` Scraper & Fixed In-App Portal Viewer**: Starts from the official Cook County Sheriff's Office Discharge Tracker (`https://iic.ccsheriff.org/DetaineeDischarge`), dynamically resolves and validates its embedded `https://*.ccsheriff.org` board frame, reads Page 1 for the official server clock and total page count, and fetches remaining pages concurrently (`Semaphore(4)`) using lightweight `X-Requested-With: XMLHttpRequest` partial HTML requests (~4.8 KB per page). Tapping **Open Official Cook County Discharge Portal** opens a full-height in-app viewer that fixes Cook County's Bootstrap `.ratio.ratio-16x9` mobile iframe cropping bug so the full table displays cleanly on phones.
@@ -140,6 +178,19 @@ swift test
 ```
 
 See the **Download & Install on iPhone (iOS `.ipa`)** section above for step-by-step Sideloadly / AltStore / Xcode install instructions and [`ios/APP_STORE_LISTING.md`](ios/APP_STORE_LISTING.md) for TestFlight, App Store submission, and Apple Guideline 5.2.1 compliance details.
+
+## Windows Desktop App & Service (`windows/`)
+
+A native **Rust** Windows Service + Desktop App + WiX v5 `.msi` installer lives under [`windows/`](windows/) with full feature parity to the mobile apps:
+
+- **Core Rust Service & Scraper (`windows/src/`):** Semaphore-bounded (`Semaphore(4)`) concurrent `reqwest` (`rustls-tls`) + `scraper` CCSO `MvcGrid` parser with fail-closed `https://*.ccsheriff.org` iframe validation, cross-sectional & 72-hour longitudinal analytics (mean/median/IQR/SD, 95% Student-$t$ CI, Volunteer Break Window Advisor & Guarded Break Timer), atomic local JSON persistence, Shift Handoff Report generator, and native `windows-service` SCM integration (`CookJailReleaseService`).
+- **Loopback Web Dashboard (`windows/ui/`):** Single-binary embedded UI served strictly on `127.0.0.1:47390` with Modern Web Guidance collapsible `<details>` accordions, `light-dark()` + `prefers-color-scheme` dark mode, zero `innerHTML` DOM construction, strict CSP, and Fetch Metadata (`Sec-Fetch-Site`) CSRF protection.
+- **WiX v5 MSI Installer (`windows/installer/CookCountyReleaseMonitor.wxs`):** Per-machine installer configuring `ServiceInstall`/`ServiceControl` for `CookJailReleaseService`, Start Menu & Desktop shortcuts, and CI-verified zero `<Environment>` / `PATH` mutations.
+
+```powershell
+# Build, run Rust tests, package WiX v5 .msi, verify MSI tables, and run live CCSO smoke check
+powershell -ExecutionPolicy Bypass -File windows\build_and_verify.ps1
+```
 
 ## Google Play & App Store Readiness
 
