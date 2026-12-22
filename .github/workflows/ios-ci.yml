@@ -87,7 +87,9 @@ jobs:
           mkdir -p ios/dist
           ditto -c -k --sequesterRsrc --keepParent \
             ios/build-release/Build/Products/Release-iphonesimulator/CookJailRelease.app \
-            ios/dist/CookCountyReleaseMonitor-iOS-Simulator.app.zip
+            ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
+          shasum -a 256 ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
+          ls -lh ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
 
       - name: Upload unsigned iOS .ipa artifact
         uses: actions/upload-artifact@v7
@@ -100,22 +102,41 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-simulator-app
-          path: ios/dist/CookCountyReleaseMonitor-iOS-Simulator.app.zip
+          path: ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
           retention-days: 14
 
-      - name: Publish unsigned .ipa and updated notes to GitHub Release v1.3.0
+      - name: Publish iOS packages, SHA256SUMS, and release notes to GitHub Release v1.3.0
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           IPA_PATH="ios/dist/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa"
+          SIM_PATH="ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip"
           IPA_SHA256="$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')"
           IPA_BYTES="$(wc -c < "$IPA_PATH" | tr -d ' ')"
+          SIM_SHA256="$(shasum -a 256 "$SIM_PATH" | awk '{print $1}')"
+          SIM_BYTES="$(wc -c < "$SIM_PATH" | tr -d ' ')"
 
-          python3 - "$IPA_BYTES" "$IPA_SHA256" <<'PY'
+          python3 - "$IPA_BYTES" "$IPA_SHA256" "$SIM_BYTES" "$SIM_SHA256" <<'PY'
           import pathlib, sys
           ipa_bytes = int(sys.argv[1])
           ipa_sha = sys.argv[2]
+          sim_bytes = int(sys.argv[3])
+          sim_sha = sys.argv[4]
+
+          apk_sha = "8f23993805e2058c3c80e795b0e56c89667e7eb245c4c56ebd164dd8ecdb4284"
+          aab_sha = "07877ddbf198adc2600fd9536772ca5f3051be94a19f164d629624cae2f0a38e"
+          dbg_sha = "d6fb5261392d998351e4d046be587620bc1119be81f0dc549411120c97014838"
+
+          checksums = "\n".join([
+              f"{apk_sha}  CookCountyReleaseMonitor-v1.3.0.apk",
+              f"{aab_sha}  CookCountyReleaseMonitor-v1.3.0.aab",
+              f"{dbg_sha}  CookCountyReleaseMonitor-v1.3.0-debug.apk",
+              f"{ipa_sha}  CookCountyReleaseMonitor-v1.3.0-unsigned.ipa",
+              f"{sim_sha}  CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip",
+          ]) + "\n"
+          pathlib.Path("ios/dist/SHA256SUMS.txt").write_text(checksums, encoding="utf-8")
+
           notes = f"""# Cook County Release Monitor v1.3.0
 
           Independent, privacy-first **Android & iPhone (iOS)** application for Chicago community support volunteers and family members waiting outside Cook County Department of Corrections (Division 5, 2700 S. California Ave).
@@ -150,23 +171,30 @@ jobs:
              - Go to **Settings -> General -> VPN & Device Management** -> tap your Apple ID -> tap **Trust**.
           6. Open **Cook Release** on your iPhone. *(Free Apple ID signatures renew every 7 days via Sideloadly/AltStore; your watchlist and history stay saved.)*
 
-          ## Integrity Verification
+          ## All Published Packages & Integrity Verification
 
           - **App / Bundle ID:** `org.chicago.cookjailrelease`
-          - **Android APK (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0.apk` (1,903,276 bytes)
-            - **SHA-256:** `97055e27ba5432bddb89e36f11219b43c214411a8e478f85ecb9171c75220e9e`
-            - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
+          - **Android Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
+          - **Android Signed Release APK (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0.apk` (1,903,276 bytes)
+            - **SHA-256:** `{apk_sha}`
+          - **Android Signed Play Store Bundle (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0.aab` (4,717,082 bytes)
+            - **SHA-256:** `{aab_sha}`
+          - **Android Debug APK (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0-debug.apk` (20,557,336 bytes)
+            - **SHA-256:** `{dbg_sha}`
           - **iPhone IPA (`v1.3.0`, arm64 unsigned):** `CookCountyReleaseMonitor-v1.3.0-unsigned.ipa` ({ipa_bytes:,} bytes)
             - **SHA-256:** `{ipa_sha}`
+          - **iOS Simulator Bundle (`v1.3.0`, macOS Xcode Simulator):** `CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip` ({sim_bytes:,} bytes)
+            - **SHA-256:** `{sim_sha}`
+          - **Checksum Manifest:** `SHA256SUMS.txt`
           """
           pathlib.Path("ios/dist/release_notes_v1.3.0.md").write_text(notes.strip() + "\n", encoding="utf-8")
           PY
 
           if gh release view v1.3.0 >/dev/null 2>&1; then
-            gh release upload v1.3.0 "$IPA_PATH" --clobber
+            gh release upload v1.3.0 "$IPA_PATH" "$SIM_PATH" ios/dist/SHA256SUMS.txt --clobber
             gh release edit v1.3.0 --notes-file ios/dist/release_notes_v1.3.0.md
           else
-            gh release create v1.3.0 "$IPA_PATH" \
+            gh release create v1.3.0 "$IPA_PATH" "$SIM_PATH" ios/dist/SHA256SUMS.txt \
               --title "Cook County Release Monitor v1.3.0" \
               --notes-file ios/dist/release_notes_v1.3.0.md \
               --target main

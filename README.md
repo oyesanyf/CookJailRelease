@@ -22,10 +22,14 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
    - *(Optional)* To coordinate with nearby volunteers over Bluetooth without cell signal, open the **Nearby** tab and toggle **Nearby Bluetooth Chat** ON.
    - *(Optional)* To receive local alerts for pinned booking numbers, imminent releases, or break timer return warnings on Android 13+, open the **Shift** tab and tap **Enable Android Notifications**.
 
-### Verify APK Integrity (Optional)
+### Verify APK Integrity & Other Release Packages (Optional)
 - **Package ID:** `org.chicago.cookjailrelease`
-- **Signing Status:** Signed release APK (RSA-2048 upload key)
-- **APK SHA-256 (`v1.3.0`):** `97055e27ba5432bddb89e36f11219b43c214411a8e478f85ecb9171c75220e9e`
+- **Signing Status:** Signed release APK & Play Store AAB (RSA-2048 upload key)
+- **APK SHA-256 (`v1.3.0`):** `8f23993805e2058c3c80e795b0e56c89667e7eb245c4c56ebd164dd8ecdb4284`
+- **Play Store AAB (`v1.3.0`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.aab (`SHA-256: 07877ddbf198adc2600fd9536772ca5f3051be94a19f164d629624cae2f0a38e`)
+- **Debug APK (`v1.3.0`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-debug.apk
+- **iOS Simulator Bundle (`v1.3.0`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
+- **Checksum Manifest (`SHA256SUMS.txt`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/SHA256SUMS.txt
 - **Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
 
 ## Download & Install on iPhone (iOS `.ipa`)
