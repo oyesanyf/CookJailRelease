@@ -1,5 +1,15 @@
 # Cook County Release Monitor (Android & iOS)
 
+> [!IMPORTANT]
+> **New Version Available — Update to `v1.3.0`!**
+> If you are using an older version (`v1.0.0`, `v1.1.0`, `v1.2.0`, or `v1.2.1`), please update to **`v1.3.0`** for cleaner, collapsible pages across every tab (Queue, Stats, Nearby, and Shift), automatic volunteer break announcements in Nearby Bluetooth Chat, the fixed full-height Official Portal viewer, and the Volunteer Break Window Advisor.
+>
+> **No uninstall needed** — installing `v1.3.0` updates in place and keeps your saved watchlist, settings, and shift history intact.
+>
+> - **Android Update (Signed APK, 1.90 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk
+> - **iPhone Update (`.ipa`, 910 KB via Sideloadly / AltStore):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
+> - **All `v1.3.0` Packages & Release Notes (APK, Play Store AAB, IPA, Simulator, SHA256SUMS):** https://github.com/oyesanyf/CookJailRelease/releases/tag/v1.3.0
+
 An independent, privacy-first **Android & iPhone (iOS)** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
 
 > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. All live status data is read directly from the public [Cook County Sheriff's Office Detainee Discharge Tracker](https://iic.ccsheriff.org/DetaineeDischarge).
