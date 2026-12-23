@@ -8,7 +8,7 @@
 >
 > - **Android Update (Signed APK, 1.90 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk
 > - **iPhone Update (`.ipa`, 910 KB via Sideloadly / AltStore):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
-> - **Windows Desktop & Service Installer (`.msi`, x64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.msi
+> - **Windows Desktop & Service Installer (`.msi`, x64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi
 > - **All `v1.3.0` Packages & Release Notes (APK, Play Store AAB, IPA, Windows MSI/EXE, SHA256SUMS):** https://github.com/oyesanyf/CookJailRelease/releases/tag/v1.3.0
 
 An independent, privacy-first **Android, iPhone (iOS), and Windows** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
@@ -98,13 +98,13 @@ To let anyone on iPhone install with a simple link (no computer, no 7-day limit)
 
 Works on **Windows 10 and Windows 11 (64-bit / x64)** with **zero runtime dependencies** (built natively in Rust — no .NET, Java, or Python required).
 
-- **Windows Installer + Background Service (`v1.3.0` `.msi`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.msi
-- **Portable No-Install Executable (`v1.3.0` `.exe`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-windows-x64.exe
+- **Windows Installer + Background Service (`v1.3.1` `.msi`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi
+- **Portable No-Install Executable (`v1.3.1` `.exe`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.exe
 - **Windows SHA-256 Checksums:** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/SHA256SUMS-windows.txt
 
 ### Step-by-Step Windows Install
 
-1. **Download `CookCountyReleaseMonitor-v1.3.0-windows-x64.msi`** from the link above.
+1. **Download `CookCountyReleaseMonitor-v1.3.1-windows-x64.msi`** from the link above.
 2. **Double-click the `.msi` file** and approve the Windows Installer prompt.
    - *(Because this is an independent, community-built open-source release without a paid commercial Authenticode certificate yet, Windows Defender SmartScreen may show "Windows protected your PC" — click **More info** → **Run anyway**. Note: Windows 11 PCs with **Smart App Control** turned **On** block all unsigned executables unless built/signed with a trusted code-signing certificate.)*
 3. **Automatic Windows Service Setup:** The installer automatically:

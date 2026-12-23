@@ -169,30 +169,42 @@ mod tests {
         for p in 1..=total_pages {
             pager.push_str(&format!("<button data-page=\"{p}\">{p}</button>"));
         }
+        // Matches live Cook County MvcGrid 4-column layout:
+        // [0] Booking Number, [1] Progress (inline width %), [2] Discharge Status, [3] Discharged
         format!(
             r#"<!doctype html>
             <html><body>
-            <h5>Tuesday, December 22, 2026 4:10 PM</h5>
-            <table><tbody>
-              <tr>
-                <td><div class="progress-bar" aria-valuenow="75" style="width: 100%"></div></td>
-                <td>2026122200{page}</td>
-                <td>Being Discharged</td>
-                <td>NO</td>
-              </tr>
-              <tr>
-                <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
-                <td>2026121501{page}</td>
-                <td>Reviewing for Discharge</td>
-                <td>NO</td>
-              </tr>
-              <tr>
-                <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
-                <td>2025060402{page}</td>
-                <td>NO GO - Other Case</td>
-                <td>NO</td>
-              </tr>
-            </tbody></table>
+            <div class="card-header"><h5>Tuesday, December 22, 2026 4:10 PM</h5></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Booking Number</th>
+                  <th>Progress</th>
+                  <th>Discharge Status</th>
+                  <th>Discharged</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>2026122200{page}</td>
+                  <td><div class="progress-bar" aria-valuenow="75" style="width: 100%"></div></td>
+                  <td>Being Discharged</td>
+                  <td>NO</td>
+                </tr>
+                <tr>
+                  <td>2026121501{page}</td>
+                  <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
+                  <td>Reviewing for Discharge</td>
+                  <td>NO</td>
+                </tr>
+                <tr>
+                  <td>2025060402{page}</td>
+                  <td><div class="progress-bar" aria-valuenow="75" style="width: 0%"></div></td>
+                  <td>NO GO - Other Case</td>
+                  <td>NO</td>
+                </tr>
+              </tbody>
+            </table>
             <div class="mvc-grid-pager">{pager}</div>
             </body></html>"#
         )

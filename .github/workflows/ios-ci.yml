@@ -150,7 +150,7 @@ jobs:
             - **Stats Tab:** Collapses all 6 analytics cards (**Queue Length & Trend**, **Wait Estimates**, **Release Pace**, **Observed Turnaround**, **Board Stage Breakdown**, **Intake Cohort Age**) and the Break Advisor's detailed activity rows with live headline summaries on every header so you can read key numbers instantly and tap any section to open charts and bars.
             - **Shift Tab:** Keeps **Overnight Shift Controls** ready while collapsing **Local Notification Alerts**, **Pinned Booking Watchlist**, and **Official Sources & Disclaimer** into crisp summary rows.
             - **Nearby Tab:** Collapses the multi-line **Privacy Reminder** into a compact 1-line expandable row.
-          - **Windows Desktop App, Windows Service & MSI Installer (Rust, `v1.3.0`):** Self-contained native Windows x64 executable (`CookCountyReleaseMonitor-v1.3.0-windows-x64.msi`) that installs and starts the `CookJailReleaseService` background Windows Service (`http://127.0.0.1:47390`, loopback-only) plus Start Menu & Desktop shortcuts for the collapsible dashboard — zero runtime dependencies and zero `PATH` modifications.
+          - **Windows Desktop App, Windows Service & MSI Installer (Rust, `v1.3.1`):** Self-contained native Windows x64 executable (`CookCountyReleaseMonitor-v1.3.1-windows-x64.msi`) that installs and starts the `CookJailReleaseService` background Windows Service (`http://127.0.0.1:47390`, loopback-only) plus Start Menu & Desktop shortcuts for the collapsible dashboard — zero runtime dependencies and zero `PATH` modifications.
           - **All `v1.2.1` Features Included:** Automatic Nearby Bluetooth Chat break announcements (start/return/completion/interruption), friendly **Nearby** Bitchat v2 BLE Mesh tab with offline public board relay, full-height in-app Official Portal viewer, Volunteer Break Window Advisor & Guarded Break Timer, and portal-first `https://iic.ccsheriff.org/DetaineeDischarge` syncing.
 
           ## Direct Android Install (`.apk`)
@@ -174,10 +174,10 @@ jobs:
 
           ## Direct Windows Install (`.msi` Installer + Windows Service, Windows 10/11 x64)
 
-          1. Download **`CookCountyReleaseMonitor-v1.3.0-windows-x64.msi`** below on your Windows PC.
+          1. Download **`CookCountyReleaseMonitor-v1.3.1-windows-x64.msi`** below on your Windows PC.
           2. Double-click the `.msi` file to install — it registers and starts the **`CookJailReleaseService`** Windows Service automatically (`Start = Automatic`, loopback-only `http://127.0.0.1:47390`) and creates **Start Menu** and **Desktop** shortcuts (never modifies your system or user `PATH`).
           3. Click **Cook County Release Monitor** on your Desktop or Start Menu to open the collapsible dashboard.
-          *(Portable no-install binary also available below: `CookCountyReleaseMonitor-v1.3.0-windows-x64.exe`.)*
+          *(Portable no-install binary also available below: `CookCountyReleaseMonitor-v1.3.1-windows-x64.exe`.)*
 
           ## All Published Packages & Integrity Verification
 
@@ -193,7 +193,7 @@ jobs:
             - **SHA-256:** `{ipa_sha}`
           - **iOS Simulator Bundle (`v1.3.0`, macOS Xcode Simulator):** `CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip` ({sim_bytes:,} bytes)
             - **SHA-256:** `{sim_sha}`
-          - **Windows x64 Installer + Service (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0-windows-x64.msi` & `CookCountyReleaseMonitor-v1.3.0-windows-x64.exe` (checksums in `SHA256SUMS-windows.txt`)
+          - **Windows x64 Installer + Service (`v1.3.1`):** `CookCountyReleaseMonitor-v1.3.1-windows-x64.msi` & `CookCountyReleaseMonitor-v1.3.1-windows-x64.exe` (checksums in `SHA256SUMS-windows.txt`)
           - **Checksum Manifests:** `SHA256SUMS.txt` (Android/iOS) & `SHA256SUMS-windows.txt` (Windows)
           """
           pathlib.Path("ios/dist/release_notes_v1.3.0.md").write_text(notes.strip() + "\n", encoding="utf-8")

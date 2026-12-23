@@ -26,16 +26,111 @@ pub struct ParsedBoardPage {
     pub has_table: bool,
 }
 
+struct ColumnLayout {
+    booking_col: usize,
+    progress_col: Option<usize>,
+    status_col: usize,
+    discharged_col: usize,
+}
+
+fn resolve_columns(headers: &[String]) -> Option<ColumnLayout> {
+    if headers.len() >= 4 {
+        let booking_idx = headers
+            .iter()
+            .position(|h| h.contains("booking"))
+            .unwrap_or(0);
+        let progress_idx = headers
+            .iter()
+            .position(|h| h.contains("progress"))
+            .unwrap_or(1);
+        let status_idx = headers
+            .iter()
+            .position(|h| h.contains("status"))
+            .unwrap_or(2);
+        let discharged_idx = headers
+            .iter()
+            .rposition(|h| h.contains("discharged") && !h.contains("status"))
+            .unwrap_or(3);
+        return Some(ColumnLayout {
+            booking_col: booking_idx,
+            progress_col: Some(progress_idx),
+            status_col: status_idx,
+            discharged_col: discharged_idx,
+        });
+    }
+    if headers.len() == 3 {
+        return Some(ColumnLayout {
+            booking_col: 0,
+            progress_col: None,
+            status_col: 1,
+            discharged_col: 2,
+        });
+    }
+    None
+}
+
+fn extract_progress_percent(
+    cell: &scraper::ElementRef<'_>,
+    progress_sel: &Selector,
+) -> Option<i32> {
+    if let Some(bar) = cell.select(progress_sel).next() {
+        // CCSO hardcodes aria-valuenow="75" in its Razor template while setting real progress
+        // via inline style="width: 0%" or style="width: 100%". Never fall back to aria-valuenow.
+        if let Some(pct) = bar.value().attr("style").and_then(extract_width_percent) {
+            return Some(pct.clamp(0, 100));
+        }
+    }
+    let text = collect_clean_text(cell);
+    if let Some(pct_pos) = text.find('%') {
+        let digits: String = text[..pct_pos]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || c.is_whitespace())
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        if let Ok(v) = digits.trim().parse::<i32>() {
+            return Some(v.clamp(0, 100));
+        }
+    }
+    None
+}
+
+fn infer_progress_from_text(status: &str, discharged_flag: &str) -> i32 {
+    if discharged_flag.trim().eq_ignore_ascii_case("YES") {
+        return 100;
+    }
+    let lower = status.to_ascii_lowercase();
+    if lower.starts_with("no go") || lower.contains("no-go") {
+        0
+    } else if lower.contains("being discharged") {
+        100
+    } else if lower.contains("final") || lower.contains("property") {
+        80
+    } else if lower.contains("processing") || lower.contains("clearing") {
+        50
+    } else {
+        0
+    }
+}
+
 pub fn parse_board_page(html: &str, page_number: usize) -> ParsedBoardPage {
     let doc = Html::parse_document(html);
     let table_sel = Selector::parse("table").unwrap();
-    let tr_sel = Selector::parse("tbody tr").unwrap();
+    let th_sel = Selector::parse("table thead th").unwrap();
+    let tr_sel = Selector::parse("table tbody tr").unwrap();
     let td_sel = Selector::parse("td").unwrap();
     let progress_sel = Selector::parse(".progress-bar").unwrap();
     let pager_sel = Selector::parse("button[data-page], a[data-page]").unwrap();
-    let clock_sel = Selector::parse("h4, h5, h6, .text-muted, .card-subtitle, small, p, span").unwrap();
+    let clock_sel = Selector::parse(".card-header, h4, h5, h6, .text-muted, .card-subtitle, small, p, span").unwrap();
 
     let has_table = doc.select(&table_sel).next().is_some();
+    let headers: Vec<String> = doc
+        .select(&th_sel)
+        .map(|th| collect_clean_text(&th).to_ascii_lowercase())
+        .collect();
+    let header_layout = resolve_columns(&headers);
 
     let mut rows = Vec::new();
     let mut row_idx = 0usize;
@@ -46,42 +141,50 @@ pub fn parse_board_page(html: &str, page_number: usize) -> ParsedBoardPage {
             continue;
         }
 
-        // Standard live Cook County MvcGrid is 4 columns:
-        // [0] Progress bar (empty text, real % in inline style="width: X%")
-        // [1] Booking Number
-        // [2] Discharge Status
-        // [3] Discharged (YES / NO)
-        let (progress_pct, booking_raw, status_raw, discharged_raw) = if cells.len() >= 4 {
-            let pct = cells[0]
-                .select(&progress_sel)
-                .next()
-                .and_then(|bar| {
-                    bar.value()
-                        .attr("style")
-                        .and_then(extract_width_percent)
-                        .or_else(|| {
-                            bar.value()
-                                .attr("aria-valuenow")
-                                .and_then(|v| v.trim().parse::<i32>().ok())
-                        })
-                })
-                .unwrap_or(0);
-            (
-                pct,
-                collect_clean_text(&cells[1]),
-                collect_clean_text(&cells[2]),
-                collect_clean_text(&cells[3]),
-            )
-        } else {
-            // Legacy 3-column fallback
-            (
-                0,
-                collect_clean_text(&cells[0]),
-                collect_clean_text(&cells[1]),
-                collect_clean_text(&cells[2]),
-            )
+        // Standard live Cook County MvcGrid is 4 columns resolved by header:
+        // [0] Booking Number, [1] Progress (inline style="width: X%"), [2] Discharge Status, [3] Discharged (YES/NO).
+        // If <thead> is absent, inspect whether cell 0 or cell 1 hosts .progress-bar.
+        let layout = match &header_layout {
+            Some(l) => ColumnLayout {
+                booking_col: l.booking_col,
+                progress_col: l.progress_col,
+                status_col: l.status_col,
+                discharged_col: l.discharged_col,
+            },
+            None if cells.len() >= 4 => {
+                if cells[0].select(&progress_sel).next().is_some()
+                    && cells[1].select(&progress_sel).next().is_none()
+                {
+                    ColumnLayout {
+                        booking_col: 1,
+                        progress_col: Some(0),
+                        status_col: 2,
+                        discharged_col: 3,
+                    }
+                } else {
+                    ColumnLayout {
+                        booking_col: 0,
+                        progress_col: Some(1),
+                        status_col: 2,
+                        discharged_col: 3,
+                    }
+                }
+            }
+            None => ColumnLayout {
+                booking_col: 0,
+                progress_col: None,
+                status_col: 1,
+                discharged_col: 2,
+            },
         };
 
+        let booking_raw = cells
+            .get(layout.booking_col)
+            .map(collect_clean_text)
+            .unwrap_or_default();
+        if booking_raw.eq_ignore_ascii_case("no data found") {
+            continue;
+        }
         let booking = booking_raw
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -90,16 +193,35 @@ pub fn parse_board_page(html: &str, page_number: usize) -> ParsedBoardPage {
             continue;
         }
 
+        let status_raw = cells
+            .get(layout.status_col)
+            .map(collect_clean_text)
+            .unwrap_or_default();
+        let discharged_raw = cells
+            .get(layout.discharged_col)
+            .map(collect_clean_text)
+            .unwrap_or_default();
+
+        let progress_pct = layout
+            .progress_col
+            .and_then(|idx| cells.get(idx))
+            .and_then(|c| extract_progress_percent(c, &progress_sel))
+            .unwrap_or_else(|| infer_progress_from_text(&status_raw, &discharged_raw));
+
         row_idx += 1;
         rows.push(RawBoardRow {
             booking_number: booking,
             progress_percent: progress_pct.clamp(0, 100),
             discharge_status: if status_raw.is_empty() {
-                "Unknown".to_string()
+                "Status Unspecified".to_string()
             } else {
                 status_raw
             },
-            raw_discharged_flag: discharged_raw.to_uppercase(),
+            raw_discharged_flag: if discharged_raw.is_empty() {
+                "NO".to_string()
+            } else {
+                discharged_raw.to_uppercase()
+            },
             board_page: page_number,
             board_row_on_page: row_idx,
         });
@@ -242,23 +364,48 @@ pub fn build_records(raw_rows: Vec<RawBoardRow>, now_ms: i64) -> Vec<DetaineeRec
 }
 
 fn classify_category(status: &str, discharged_flag: &str, progress: i32) -> DischargeCategory {
-    let lower = status.to_ascii_lowercase();
+    let lower = status.trim().to_ascii_lowercase();
     let flag = discharged_flag.trim().to_ascii_uppercase();
 
-    if flag == "YES" || lower == "discharged" || lower.starts_with("discharged ") {
-        return DischargeCategory::Discharged;
-    }
+    // 1. Holds / NO GO must always be separated so volunteers are never misled
     if lower.starts_with("no go")
+        || lower.contains("no-go")
         || lower.contains("no go")
-        || lower.contains("hold")
+        || lower.contains("other case")
         || lower.contains("warrant")
+        || lower.contains("hold")
+        || lower.contains("cancel")
+        || lower.contains("not eligible")
         || lower.contains("detainer")
     {
         return DischargeCategory::NoGoHold;
     }
-    if lower.contains("being discharged") || progress >= 95 {
+
+    // 2. Explicitly discharged / completed
+    let status_completed = lower == "discharged"
+        || lower == "released"
+        || lower == "complete"
+        || lower == "completed"
+        || (lower.contains("discharged")
+            && !lower.contains("being")
+            && !lower.contains("review")
+            && !lower.contains("pending"));
+    if flag == "YES" || flag == "TRUE" || status_completed {
+        return DischargeCategory::Discharged;
+    }
+
+    // 3. Imminent exit (live site displays "Being Discharged" + width: 100%, NO)
+    if lower.contains("being discharged")
+        || lower.contains("final")
+        || lower.contains("property")
+        || lower.contains("clothing")
+        || lower.contains("exit")
+        || lower.contains("ready for release")
+        || progress >= 75
+    {
         return DischargeCategory::Imminent;
     }
+
     DischargeCategory::ActiveProcessing
 }
 
@@ -269,29 +416,41 @@ fn estimate_wait_window(category: DischargeCategory, progress: i32, status: &str
             min_minutes: 0,
             max_minutes: 0,
         },
-        DischargeCategory::Imminent => WaitWindow {
-            min_minutes: 5,
-            max_minutes: 30,
-        },
-        DischargeCategory::ActiveProcessing => {
-            if progress >= 75 || lower.contains("final") || lower.contains("property") {
+        DischargeCategory::Imminent => {
+            if lower.contains("being discharged") || progress >= 95 {
                 WaitWindow {
-                    min_minutes: 30,
-                    max_minutes: 90,
+                    min_minutes: 5,
+                    max_minutes: 30,
                 }
-            } else if progress >= 50 || lower.contains("clear") || lower.contains("approved") {
+            } else {
+                WaitWindow {
+                    min_minutes: 15,
+                    max_minutes: 60,
+                }
+            }
+        }
+        DischargeCategory::ActiveProcessing => {
+            if (50..=74).contains(&progress) {
+                WaitWindow {
+                    min_minutes: 45,
+                    max_minutes: 120,
+                }
+            } else if (25..=49).contains(&progress)
+                || lower.contains("processing")
+                || lower.contains("clearing")
+            {
                 WaitWindow {
                     min_minutes: 60,
                     max_minutes: 180,
                 }
-            } else if progress >= 25 {
+            } else if lower.contains("reviewing") {
                 WaitWindow {
-                    min_minutes: 90,
-                    max_minutes: 240,
+                    min_minutes: 120,
+                    max_minutes: 300,
                 }
             } else {
                 WaitWindow {
-                    min_minutes: 120,
+                    min_minutes: 90,
                     max_minutes: 300,
                 }
             }
