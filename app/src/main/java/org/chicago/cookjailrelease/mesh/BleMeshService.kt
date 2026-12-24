@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.chicago.cookjailrelease.model.QueueSnapshot
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 
@@ -89,6 +90,13 @@ class BleMeshService(private val context: Context) {
     private val subscribedCentrals = ConcurrentHashMap<String, BluetoothDevice>()
     private val connectedGatts = ConcurrentHashMap<String, BluetoothGatt>()
     private val peerCharacteristics = ConcurrentHashMap<String, BluetoothGattCharacteristic>()
+    private val servicesRequested = ConcurrentHashMap.newKeySet<String>()
+    private val connectingSinceMs = ConcurrentHashMap<String, Long>()
+    private val preparedWriteBuffers = ConcurrentHashMap<String, ByteArrayOutputStream>()
+    private val serverPeerMtus = ConcurrentHashMap<String, Int>()
+    @Volatile private var advertiseStatusLabel: String = "adv=..."
+    @Volatile private var scanAdsSeen: Int = 0
+    @Volatile private var lastBleDiag: String = ""
 
     private var gattServer: BluetoothGattServer? = null
     private var serverCharacteristic: BluetoothGattCharacteristic? = null
@@ -151,16 +159,19 @@ class BleMeshService(private val context: Context) {
         }
 
         try {
+            advertiseStatusLabel = "adv=starting"
+            scanAdsSeen = 0
+            lastBleDiag = ""
             setupGattServer(btManager)
             startAdvertising(adapter)
             startScanning(adapter)
             startHeartbeatLoop()
             _state.update {
                 it.copy(
-                    transportState = MeshTransportState.ACTIVE,
-                    statusNote = "Active as $localHandle • Ephemeral shift ID"
+                    transportState = MeshTransportState.ACTIVE
                 )
             }
+            refreshStatusNote()
             sendAnnounce()
         } catch (se: SecurityException) {
             _state.update {
@@ -200,9 +211,16 @@ class BleMeshService(private val context: Context) {
         serverCharacteristic = null
         connectedGatts.clear()
         peerCharacteristics.clear()
+        servicesRequested.clear()
+        connectingSinceMs.clear()
+        preparedWriteBuffers.clear()
+        serverPeerMtus.clear()
         subscribedCentrals.clear()
         peerMap.clear()
         reassembler.clear()
+        advertiseStatusLabel = "adv=off"
+        scanAdsSeen = 0
+        lastBleDiag = ""
 
         _state.update {
             it.copy(
@@ -338,8 +356,8 @@ class BleMeshService(private val context: Context) {
     private fun startAdvertising(adapter: BluetoothAdapter) {
         val adv = adapter.bluetoothLeAdvertiser ?: return
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .setConnectable(true)
             .build()
         val data = AdvertiseData.Builder()
@@ -353,14 +371,37 @@ class BleMeshService(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun startScanning(adapter: BluetoothAdapter) {
         val sc = adapter.bluetoothLeScanner ?: return
-        val filter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(BitchatWireSpec.SERVICE_UUID))
-            .build()
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
-            .build()
-        sc.startScan(listOf(filter), settings, scanCallback)
+        val settingsBuilder = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            settingsBuilder
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+        }
+        // Match Bitchat 128-bit UUID in software inside onScanResult so Windows GattServiceProvider
+        // advertisements (which often place 128-bit UUIDs in Scan Response) are never missed by
+        // hardware ScanFilter quirks.
+        sc.startScan(emptyList<ScanFilter>(), settingsBuilder.build(), scanCallback)
         scanner = sc
+    }
+
+    private fun refreshStatusNote() {
+        val outLinks = peerCharacteristics.size
+        val subLinks = subscribedCentrals.size
+        val diagSuffix = if (lastBleDiag.isNotBlank()) " • $lastBleDiag" else ""
+        val note = "Active as $localHandle • 2-Way BLE ($outLinks out / $subLinks sub • $advertiseStatusLabel • $scanAdsSeen ads$diagSuffix)"
+        _state.update { cur ->
+            if (cur.transportState == MeshTransportState.ACTIVE) cur.copy(statusNote = note) else cur
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerDiscoverServicesOnce(addr: String, gatt: BluetoothGatt) {
+        if (!servicesRequested.add(addr)) return
+        val started = runCatching { gatt.discoverServices() }.getOrDefault(false)
+        if (!started) {
+            servicesRequested.remove(addr)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -387,24 +428,38 @@ class BleMeshService(private val context: Context) {
             }
             for ((addr, gatt) in connectedGatts) {
                 val remoteChar = peerCharacteristics[addr] ?: continue
+                val primaryWriteType = if (frames.size == 1) {
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                } else {
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                }
+                val fallbackWriteType = if (primaryWriteType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                } else {
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                }
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        gatt.writeCharacteristic(
-                            remoteChar,
-                            frame,
-                            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                        )
+                        val rc = gatt.writeCharacteristic(remoteChar, frame, primaryWriteType)
+                        if (rc != BluetoothStatusCodes.SUCCESS) {
+                            gatt.writeCharacteristic(remoteChar, frame, fallbackWriteType)
+                        }
                     } else {
                         @Suppress("DEPRECATION")
-                        remoteChar.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        remoteChar.writeType = primaryWriteType
                         @Suppress("DEPRECATION")
                         remoteChar.value = frame
                         @Suppress("DEPRECATION")
-                        gatt.writeCharacteristic(remoteChar)
+                        if (!gatt.writeCharacteristic(remoteChar)) {
+                            @Suppress("DEPRECATION")
+                            remoteChar.writeType = fallbackWriteType
+                            @Suppress("DEPRECATION")
+                            gatt.writeCharacteristic(remoteChar)
+                        }
                     }
                 }
             }
-            if (frames.size > 1) delay(35L)
+            if (frames.size > 1) delay(45L)
         }
     }
 
@@ -489,21 +544,66 @@ class BleMeshService(private val context: Context) {
         _state.update { it.copy(peers = sorted) }
     }
 
-    private val advertiseCallback = object : AdvertiseCallback() {}
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+            advertiseStatusLabel = "adv=OK"
+            refreshStatusNote()
+        }
+
+        override fun onStartFailure(errorCode: Int) {
+            advertiseStatusLabel = "adv=ERR($errorCode)"
+            refreshStatusNote()
+        }
+    }
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (!hasRequiredPermissions()) return
+            val record = result.scanRecord ?: return
+            val matchedPrimary = record.serviceUuids?.any { it.uuid == BitchatWireSpec.SERVICE_UUID } == true
+            val matchedSolicited = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                record.serviceSolicitationUuids.any { it.uuid == BitchatWireSpec.SERVICE_UUID }
+            } else {
+                false
+            }
+            if (!matchedPrimary && !matchedSolicited) return
             val device = result.device ?: return
             val addr = device.address ?: return
-            if (connectedGatts.containsKey(addr) || connectedGatts.size >= 6) return
+            scanAdsSeen += 1
+            val now = System.currentTimeMillis()
+            val existingSince = connectingSinceMs[addr]
+            if (connectedGatts.containsKey(addr)) {
+                // Evict stale half-open GATT connections that never finished service discovery
+                if (!peerCharacteristics.containsKey(addr) && existingSince != null && now - existingSince > 8_000L) {
+                    val stale = connectedGatts.remove(addr)
+                    servicesRequested.remove(addr)
+                    connectingSinceMs.remove(addr)
+                    runCatching { stale?.disconnect() }
+                    runCatching { stale?.close() }
+                } else {
+                    if (scanAdsSeen <= 3 || scanAdsSeen % 10 == 0) refreshStatusNote()
+                    return
+                }
+            }
+            if (connectedGatts.size >= 6) return
+            connectingSinceMs[addr] = now
+            refreshStatusNote()
             runCatching {
                 val gatt = device.connectGatt(context, false, gattClientCallback, BluetoothDevice.TRANSPORT_LE)
                 if (gatt != null) {
                     connectedGatts[addr] = gatt
+                } else {
+                    connectingSinceMs.remove(addr)
                 }
+            }.onFailure {
+                connectingSinceMs.remove(addr)
             }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            lastBleDiag = "scanErr=$errorCode"
+            refreshStatusNote()
         }
     }
 
@@ -512,37 +612,59 @@ class BleMeshService(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             val addr = gatt.device?.address ?: return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                // Serialize GATT ops strictly: negotiate MTU first, then discoverServices in onMtuChanged
+                lastBleDiag = "connected"
+                refreshStatusNote()
+                // Serialize GATT ops: request MTU first, then discover services exactly once
                 val mtuStarted = runCatching { gatt.requestMtu(247) }.getOrDefault(false)
                 if (!mtuStarted) {
-                    runCatching { gatt.discoverServices() }
+                    triggerDiscoverServicesOnce(addr, gatt)
                 } else {
                     scope.launch {
-                        delay(1500L)
+                        delay(1200L)
                         if (connectedGatts.containsKey(addr) && !peerCharacteristics.containsKey(addr)) {
-                            runCatching { gatt.discoverServices() }
+                            triggerDiscoverServicesOnce(addr, gatt)
                         }
                     }
                 }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            } else {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    lastBleDiag = "gattStatus=$status"
+                }
                 connectedGatts.remove(addr)
                 peerCharacteristics.remove(addr)
+                servicesRequested.remove(addr)
+                connectingSinceMs.remove(addr)
                 runCatching { gatt.close() }
+                refreshStatusNote()
             }
         }
 
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            runCatching { gatt.discoverServices() }
+            val addr = gatt.device?.address ?: return
+            lastBleDiag = "mtu=$mtu"
+            refreshStatusNote()
+            triggerDiscoverServicesOnce(addr, gatt)
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) return
             val addr = gatt.device?.address ?: return
-            val service = gatt.getService(BitchatWireSpec.SERVICE_UUID) ?: return
-            val char = service.getCharacteristic(BitchatWireSpec.CHARACTERISTIC_UUID) ?: return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                lastBleDiag = "discErr=$status"
+                refreshStatusNote()
+                return
+            }
+            val service = gatt.getService(BitchatWireSpec.SERVICE_UUID)
+            val char = service?.getCharacteristic(BitchatWireSpec.CHARACTERISTIC_UUID)
+            if (char == null) {
+                lastBleDiag = "svcMissing"
+                refreshStatusNote()
+                return
+            }
             peerCharacteristics[addr] = char
+            lastBleDiag = "ready"
+            refreshStatusNote()
             runCatching { gatt.setCharacteristicNotification(char, true) }
             val cccd = char.getDescriptor(BitchatWireSpec.CCCD_UUID)
             if (cccd != null) {
@@ -559,6 +681,12 @@ class BleMeshService(private val context: Context) {
                 }.getOrDefault(false)
                 if (!wrote) {
                     sendAnnounce()
+                } else {
+                    // Fallback announce in case remote GATT server doesn't emit onDescriptorWrite promptly
+                    scope.launch {
+                        delay(900L)
+                        if (peerCharacteristics.containsKey(addr)) sendAnnounce()
+                    }
                 }
             } else {
                 sendAnnounce()
@@ -572,6 +700,8 @@ class BleMeshService(private val context: Context) {
             status: Int
         ) {
             if (descriptor.uuid == BitchatWireSpec.CCCD_UUID) {
+                lastBleDiag = if (status == BluetoothGatt.GATT_SUCCESS) "notifyOK" else "cccdErr=$status"
+                refreshStatusNote()
                 sendAnnounce()
             }
         }
@@ -603,6 +733,28 @@ class BleMeshService(private val context: Context) {
             val addr = device.address ?: return
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 subscribedCentrals.remove(addr)
+                preparedWriteBuffers.remove(addr)
+                serverPeerMtus.remove(addr)
+                refreshStatusNote()
+            }
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            val addr = device.address ?: return
+            serverPeerMtus[addr] = mtu
+            lastBleDiag = "srvMtu=$mtu"
+            refreshStatusNote()
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onCharacteristicReadRequest(
+            device: BluetoothDevice,
+            requestId: Int,
+            offset: Int,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            runCatching {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, ByteArray(0))
             }
         }
 
@@ -617,13 +769,27 @@ class BleMeshService(private val context: Context) {
             value: ByteArray?
         ) {
             val addr = device.address
+            var subscribedNow = false
             if (addr != null && descriptor.uuid == BitchatWireSpec.CCCD_UUID) {
-                val enable = value?.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == true
-                if (enable) subscribedCentrals[addr] = device else subscribedCentrals.remove(addr)
+                val enable = value?.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == true ||
+                    value?.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE) == true
+                if (enable) {
+                    subscribedCentrals[addr] = device
+                    subscribedNow = true
+                } else {
+                    subscribedCentrals.remove(addr)
+                }
             }
             if (responseNeeded) {
                 runCatching {
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                }
+            }
+            refreshStatusNote()
+            if (subscribedNow) {
+                scope.launch {
+                    delay(150L)
+                    sendAnnounce()
                 }
             }
         }
@@ -638,13 +804,45 @@ class BleMeshService(private val context: Context) {
             offset: Int,
             value: ByteArray?
         ) {
+            val addr = device.address
             if (characteristic.uuid == BitchatWireSpec.CHARACTERISTIC_UUID && value != null) {
-                handleIncomingFrame(value)
+                if (preparedWrite && addr != null) {
+                    val buf = preparedWriteBuffers.computeIfAbsent(addr) { ByteArrayOutputStream() }
+                    synchronized(buf) {
+                        if (offset == 0) buf.reset()
+                        if (buf.size() + value.size <= 8192) {
+                            buf.write(value)
+                        }
+                    }
+                    if (responseNeeded) {
+                        runCatching {
+                            gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+                        }
+                    }
+                    return
+                } else {
+                    handleIncomingFrame(value)
+                }
             }
             if (responseNeeded) {
                 runCatching {
                     gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                 }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
+            val addr = device.address
+            val buf = if (addr != null) preparedWriteBuffers.remove(addr) else null
+            if (execute && buf != null) {
+                val assembled = synchronized(buf) { buf.toByteArray() }
+                if (assembled.isNotEmpty()) {
+                    handleIncomingFrame(assembled)
+                }
+            }
+            runCatching {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             }
         }
     }

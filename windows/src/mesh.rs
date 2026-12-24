@@ -828,6 +828,8 @@ struct MeshInner {
     peripheral_role_active: bool,
     central_links: usize,
     peripheral_subscribers: usize,
+    ads_seen: usize,
+    last_diag: Option<String>,
     status_note: Option<String>,
     deduplicator: MeshPacketDeduplicator,
     reassembler: MeshFragmentReassembler,
@@ -861,6 +863,8 @@ impl MeshController {
                 peripheral_role_active: false,
                 central_links: 0,
                 peripheral_subscribers: 0,
+                ads_seen: 0,
+                last_diag: None,
                 status_note: None,
                 deduplicator: MeshPacketDeduplicator::new(512),
                 reassembler: MeshFragmentReassembler::new(32, 30_000),
@@ -938,6 +942,8 @@ impl MeshController {
         guard.peripheral_role_active = false;
         guard.central_links = 0;
         guard.peripheral_subscribers = 0;
+        guard.ads_seen = 0;
+        guard.last_diag = None;
         guard.peers.clear();
         guard.reassembler.clear();
         guard.status_note = None;
@@ -973,14 +979,43 @@ impl MeshController {
         }
         guard.central_links = central_links;
         guard.peripheral_subscribers = peripheral_subscribers;
+        self.rebuild_status_note_locked(&mut guard);
+    }
+
+    pub fn record_ble_diagnostic(&self, increment_ad: bool, diag: Option<String>) {
+        let mut guard = self.inner.lock().unwrap();
+        if guard.transport_state != MeshTransportState::Active {
+            return;
+        }
+        if increment_ad {
+            guard.ads_seen = guard.ads_seen.saturating_add(1);
+        }
+        if let Some(d) = diag {
+            guard.last_diag = Some(d);
+        }
+        self.rebuild_status_note_locked(&mut guard);
+    }
+
+    fn rebuild_status_note_locked(&self, guard: &mut MeshInner) {
         let mode = if guard.peripheral_role_active {
-            "Central + Peripheral BLE"
+            "2-Way BLE"
         } else {
             "Central BLE"
         };
+        let diag_suffix = guard
+            .last_diag
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" • {s}"))
+            .unwrap_or_default();
         guard.status_note = Some(format!(
-            "Active as {} • {} • {} outbound link(s), {} subscriber(s)",
-            self.local_handle, mode, central_links, peripheral_subscribers
+            "Active as {} • {} ({} out / {} sub • {} ads{})",
+            self.local_handle,
+            mode,
+            guard.central_links,
+            guard.peripheral_subscribers,
+            guard.ads_seen,
+            diag_suffix
         ));
     }
 

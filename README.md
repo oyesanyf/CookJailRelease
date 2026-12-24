@@ -8,7 +8,7 @@
 > | :--- | :--- | :--- | :--- |
 > | **Android** (8.0+) | **`v1.3.0`** (Signed APK) | **[Install Here — Android (`.apk`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)** | Cryptographically signed; installs or updates in place (keeps watchlist) |
 > | **iPhone / iPad** (iOS 16+) | **`v1.3.0`** (`arm64` IPA) | **[Install Here — iPhone (`.ipa`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** | Install free via [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) |
-> | **Windows** (10 / 11 x64) | **`v1.3.4`** (MSI + Service) | **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.4-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat + fast install; unsigned (*More info -> Run anyway*) |
+> | **Windows** (10 / 11 x64) | **`v1.3.5`** (MSI + Service) | **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat + fast install; unsigned (*More info -> Run anyway*) |
 > | **macOS** (13+ Apple Silicon & Intel) | **`v1.3.0`** (Universal DMG) | **[Install Here — macOS (`.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** | Native SwiftUI + 2-way Bluetooth chat; unsigned (*Right-click -> Open*) |
 >
 > **Current Release Page:** [https://github.com/oyesanyf/CookJailRelease/releases/latest](https://github.com/oyesanyf/CookJailRelease/releases/latest)
@@ -73,15 +73,15 @@ Select the **CookJailRelease** target → **Signing & Capabilities** → **Autom
 
 ---
 
-## Download & Install on Windows (`.msi` Installer + Windows Service — `v1.3.4`)
+## Download & Install on Windows (`.msi` Installer + Windows Service — `v1.3.5`)
 
 Works on **Windows 10 and Windows 11 (64-bit / x64)** with **zero runtime dependencies** (built natively in Rust — no .NET, Java, or Python required).
 
-- **Direct Download:** **[Install Here — Windows (`CookCountyReleaseMonitor-v1.3.4-windows-x64.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.4-windows-x64.msi)**
+- **Direct Download:** **[Install Here — Windows (`CookCountyReleaseMonitor-v1.3.5-windows-x64.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)**
 
 ### Step-by-Step Windows Install
 
-1. Click **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.4-windows-x64.msi)** to download.
+1. Click **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)** to download.
 2. Double-click the `.msi` file and approve the Windows Installer prompt.
    - **Unsigned-app caution:** Because this is a free, open-source community release without a paid commercial Authenticode certificate yet, Windows Defender SmartScreen may warn *"Windows protected your PC"*. It is **not** a virus — click **More info** → **Run anyway**. *(Note: Windows 11 PCs with **Smart App Control** set to **On** block unsigned apps until signed with a commercial cert.)*
 3. **Automatic Windows Service Setup:** Installs `cook-jail-release-windows.exe` to `C:\Program Files\Cook County Release Monitor\`, registers and starts **`CookJailReleaseService`** (`Startup: Automatic`, loopback-only `http://127.0.0.1:47390`, never modifies `PATH`), and creates **Desktop** and **Start Menu** shortcuts.

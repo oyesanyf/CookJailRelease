@@ -23,8 +23,9 @@ pub fn spawn_ble_transport(
         GattCharacteristic, GattCharacteristicProperties,
         GattClientCharacteristicConfigurationDescriptorValue, GattCommunicationStatus,
         GattDeviceService, GattLocalCharacteristic, GattLocalCharacteristicParameters,
-        GattProtectionLevel, GattServiceProvider, GattServiceProviderAdvertisingParameters,
-        GattSession, GattValueChangedEventArgs, GattWriteOption, GattWriteRequestedEventArgs,
+        GattProtectionLevel, GattReadRequestedEventArgs, GattServiceProvider,
+        GattServiceProviderAdvertisingParameters, GattSession, GattValueChangedEventArgs,
+        GattWriteOption, GattWriteRequestedEventArgs,
     };
     use windows::Devices::Bluetooth::{
         BluetoothAdapter, BluetoothAddressType, BluetoothCacheMode, BluetoothError,
@@ -53,23 +54,23 @@ pub fn spawn_ble_transport(
     }
 
     /// Writes a Bitchat frame to a connected remote phone GATT characteristic.
-    /// Prefers WriteWithResponse (triggers ATT MTU negotiation & confirms delivery on Android/iOS),
+    /// Prefers WriteWithResponse (triggers ATT MTU negotiation & ATT Long Write on Android/iOS),
     /// falling back to WriteWithoutResponse if the peer rejects response-mode writes.
-    fn write_frame_verified(ch: &GattCharacteristic, frame: &[u8]) -> bool {
-        let Ok(buf) = vec_to_ibuffer(frame) else {
-            return false;
-        };
-        if let Ok(GattCommunicationStatus::Success) = ch
+    fn write_frame_verified(ch: &GattCharacteristic, frame: &[u8]) -> Result<(), String> {
+        let buf = vec_to_ibuffer(frame).map_err(|e| format!("buf:{e:?}"))?;
+        let resp_res = ch
             .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
-            .and_then(|op| op.get())
-        {
-            return true;
+            .and_then(|op| op.get());
+        if matches!(resp_res, Ok(GattCommunicationStatus::Success)) {
+            return Ok(());
         }
-        matches!(
-            ch.WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse)
-                .and_then(|op| op.get()),
-            Ok(GattCommunicationStatus::Success)
-        )
+        let noresp_res = ch
+            .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse)
+            .and_then(|op| op.get());
+        if matches!(noresp_res, Ok(GattCommunicationStatus::Success)) {
+            return Ok(());
+        }
+        Err(format!("wR={resp_res:?}/wNR={noresp_res:?}"))
     }
 
     /// Sends a Bitchat packet to all subscribed Peripheral centrals using each client's
@@ -185,89 +186,134 @@ pub fn spawn_ble_transport(
             let mut gatt_provider: Option<GattServiceProvider> = None;
             let mut local_char: Option<GattLocalCharacteristic> = None;
             let mut peripheral_active = false;
+            let mut adv_diag = "adv=off".to_string();
 
             if can_try_peripheral {
-                if let Ok(create_res) =
-                    GattServiceProvider::CreateAsync(service_guid).and_then(|op| op.get())
-                {
-                    if create_res.Error().ok() == Some(BluetoothError::Success) {
-                        if let Ok(provider) = create_res.ServiceProvider() {
-                            if let Ok(params) = GattLocalCharacteristicParameters::new() {
-                                let _ = params.SetCharacteristicProperties(
-                                    GattCharacteristicProperties::Read
-                                        | GattCharacteristicProperties::Write
-                                        | GattCharacteristicProperties::WriteWithoutResponse
-                                        | GattCharacteristicProperties::Notify,
-                                );
-                                let _ = params.SetReadProtectionLevel(GattProtectionLevel::Plain);
-                                let _ = params.SetWriteProtectionLevel(GattProtectionLevel::Plain);
+                match GattServiceProvider::CreateAsync(service_guid).and_then(|op| op.get()) {
+                    Ok(create_res) => {
+                        if create_res.Error().ok() == Some(BluetoothError::Success) {
+                            if let Ok(provider) = create_res.ServiceProvider() {
+                                if let Ok(params) = GattLocalCharacteristicParameters::new() {
+                                    let _ = params.SetCharacteristicProperties(
+                                        GattCharacteristicProperties::Read
+                                            | GattCharacteristicProperties::Write
+                                            | GattCharacteristicProperties::WriteWithoutResponse
+                                            | GattCharacteristicProperties::Notify,
+                                    );
+                                    let _ = params.SetReadProtectionLevel(GattProtectionLevel::Plain);
+                                    let _ = params.SetWriteProtectionLevel(GattProtectionLevel::Plain);
 
-                                if let Ok(svc) = provider.Service() {
-                                    if let Ok(ch_res) = svc
-                                        .CreateCharacteristicAsync(char_guid, &params)
-                                        .and_then(|op| op.get())
-                                    {
-                                        if let Ok(ch) = ch_res.Characteristic() {
-                                            let ctrl_write = Arc::clone(&controller);
-                                            let write_handler = TypedEventHandler::<
-                                                GattLocalCharacteristic,
-                                                GattWriteRequestedEventArgs,
-                                            >::new(move |_sender, args| {
-                                                if let Some(args) = args {
-                                                    if let Ok(deferral) = args.GetDeferral() {
-                                                        if let Ok(req) = args
-                                                            .GetRequestAsync()
-                                                            .and_then(|op| op.get())
-                                                        {
-                                                            if let Ok(val) = req.Value() {
-                                                                if let Ok(bytes) =
-                                                                    ibuffer_to_vec(&val)
+                                    if let Ok(svc) = provider.Service() {
+                                        if let Ok(ch_res) = svc
+                                            .CreateCharacteristicAsync(char_guid, &params)
+                                            .and_then(|op| op.get())
+                                        {
+                                            if let Ok(ch) = ch_res.Characteristic() {
+                                                let read_handler = TypedEventHandler::<
+                                                    GattLocalCharacteristic,
+                                                    GattReadRequestedEventArgs,
+                                                >::new(move |_sender, args| {
+                                                    if let Some(args) = args {
+                                                        if let Ok(deferral) = args.GetDeferral() {
+                                                            if let Ok(req) = args
+                                                                .GetRequestAsync()
+                                                                .and_then(|op| op.get())
+                                                            {
+                                                                if let Ok(empty) =
+                                                                    vec_to_ibuffer(&[])
                                                                 {
-                                                                    ctrl_write
-                                                                        .handle_incoming_frame(
-                                                                            &bytes, -60,
-                                                                        );
+                                                                    let _ =
+                                                                        req.RespondWithValue(&empty);
                                                                 }
                                                             }
-                                                            let _ = req.Respond();
+                                                            let _ = deferral.Complete();
                                                         }
-                                                        let _ = deferral.Complete();
                                                     }
-                                                }
-                                                Ok(())
-                                            });
-                                            let _ = ch.WriteRequested(&write_handler);
+                                                    Ok(())
+                                                });
+                                                let _ = ch.ReadRequested(&read_handler);
 
-                                            // Immediately announce to newly subscribed phone centrals
-                                            let ctrl_sub = Arc::clone(&controller);
-                                            let sub_handler = TypedEventHandler::<
-                                                GattLocalCharacteristic,
-                                                windows::core::IInspectable,
-                                            >::new(move |_sender, _args| {
-                                                ctrl_sub.enqueue_announce();
-                                                Ok(())
-                                            });
-                                            let _ = ch.SubscribedClientsChanged(&sub_handler);
+                                                let ctrl_write = Arc::clone(&controller);
+                                                let write_handler = TypedEventHandler::<
+                                                    GattLocalCharacteristic,
+                                                    GattWriteRequestedEventArgs,
+                                                >::new(move |_sender, args| {
+                                                    if let Some(args) = args {
+                                                        if let Ok(deferral) = args.GetDeferral() {
+                                                            if let Ok(req) = args
+                                                                .GetRequestAsync()
+                                                                .and_then(|op| op.get())
+                                                            {
+                                                                if let Ok(val) = req.Value() {
+                                                                    if let Ok(bytes) =
+                                                                        ibuffer_to_vec(&val)
+                                                                    {
+                                                                        ctrl_write
+                                                                            .handle_incoming_frame(
+                                                                                &bytes, -60,
+                                                                            );
+                                                                    }
+                                                                }
+                                                                if req.Option().ok()
+                                                                    == Some(
+                                                                        GattWriteOption::WriteWithResponse,
+                                                                    )
+                                                                {
+                                                                    let _ = req.Respond();
+                                                                }
+                                                            }
+                                                            let _ = deferral.Complete();
+                                                        }
+                                                    }
+                                                    Ok(())
+                                                });
+                                                let _ = ch.WriteRequested(&write_handler);
 
-                                            if let Ok(adv_params) =
-                                                GattServiceProviderAdvertisingParameters::new()
-                                            {
-                                                let _ = adv_params.SetIsDiscoverable(true);
-                                                let _ = adv_params.SetIsConnectable(true);
-                                                if provider
-                                                    .StartAdvertisingWithParameters(&adv_params)
-                                                    .is_ok()
+                                                // Immediately announce to newly subscribed phone centrals
+                                                let ctrl_sub = Arc::clone(&controller);
+                                                let sub_handler = TypedEventHandler::<
+                                                    GattLocalCharacteristic,
+                                                    windows::core::IInspectable,
+                                                >::new(move |_sender, _args| {
+                                                    ctrl_sub.enqueue_announce();
+                                                    Ok(())
+                                                });
+                                                let _ = ch.SubscribedClientsChanged(&sub_handler);
+
+                                                if let Ok(adv_params) =
+                                                    GattServiceProviderAdvertisingParameters::new()
                                                 {
-                                                    peripheral_active = true;
-                                                    local_char = Some(ch);
-                                                    gatt_provider = Some(provider);
+                                                    let _ = adv_params.SetIsDiscoverable(true);
+                                                    let _ = adv_params.SetIsConnectable(true);
+                                                    match provider
+                                                        .StartAdvertisingWithParameters(&adv_params)
+                                                    {
+                                                        Ok(()) => {
+                                                            peripheral_active = true;
+                                                            let st = provider
+                                                                .AdvertisementStatus()
+                                                                .map(|s| format!("{s:?}"))
+                                                                .unwrap_or_else(|_| "Started".to_string());
+                                                            adv_diag = format!("adv={st}");
+                                                            local_char = Some(ch);
+                                                            gatt_provider = Some(provider);
+                                                        }
+                                                        Err(e) => {
+                                                            adv_diag = format!("advErr={e:?}");
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
+                        } else {
+                            adv_diag = format!("advCreate={:?}", create_res.Error().ok());
                         }
+                    }
+                    Err(e) => {
+                        adv_diag = format!("advCreateErr={e:?}");
                     }
                 }
             }
@@ -296,6 +342,9 @@ pub fn spawn_ble_transport(
             };
 
             let _ = watcher.SetScanningMode(BluetoothLEScanningMode::Active);
+            let ctrl_scan = Arc::clone(&controller);
+            let recent_ads: Arc<Mutex<HashMap<u64, Instant>>> =
+                Arc::new(Mutex::new(HashMap::new()));
             let recv_handler = TypedEventHandler::<
                 BluetoothLEAdvertisementWatcher,
                 BluetoothLEAdvertisementReceivedEventArgs,
@@ -317,7 +366,20 @@ pub fn spawn_ble_transport(
                                     args.BluetoothAddressType(),
                                     args.RawSignalStrengthInDBm(),
                                 ) {
-                                    let _ = disc_tx.try_send((addr, addr_type, rssi as i32));
+                                    let should_enqueue = {
+                                        let mut map = recent_ads.lock().unwrap();
+                                        let due = map
+                                            .get(&addr)
+                                            .map_or(true, |t| t.elapsed() >= Duration::from_secs(3));
+                                        if due {
+                                            map.insert(addr, Instant::now());
+                                        }
+                                        due
+                                    };
+                                    if should_enqueue {
+                                        ctrl_scan.record_ble_diagnostic(true, None);
+                                        let _ = disc_tx.try_send((addr, addr_type, rssi as i32));
+                                    }
                                 }
                             }
                         }
@@ -349,12 +411,12 @@ pub fn spawn_ble_transport(
 
             let role_note = if peripheral_active {
                 format!(
-                    "Active as {} • Central + Peripheral BLE (scanning for Android & iPhone peers)",
+                    "Active as {} • 2-Way BLE (0 out / 0 sub • 0 ads • {adv_diag})",
                     controller.local_handle()
                 )
             } else {
                 format!(
-                    "Active as {} • Central BLE scanner active (connects to nearby phones)",
+                    "Active as {} • Central BLE (0 out / 0 sub • 0 ads • {adv_diag})",
                     controller.local_handle()
                 )
             };
@@ -363,6 +425,7 @@ pub fn spawn_ble_transport(
                 peripheral_active,
                 Some(role_note),
             );
+            controller.record_ble_diagnostic(false, Some(adv_diag.clone()));
 
             // Keep device, GATT service, GATT session, and characteristic handles ALL alive
             // so Windows never tears down the GATT link prematurely.
@@ -371,6 +434,7 @@ pub fn spawn_ble_transport(
                 _service: GattDeviceService,
                 session: Option<GattSession>,
                 characteristic: GattCharacteristic,
+                consecutive_failures: u8,
             }
             impl RemotePeerConn {
                 fn effective_frame_budget(&self) -> usize {
@@ -425,137 +489,191 @@ pub fn spawn_ble_transport(
                         BluetoothLEDevice::FromBluetoothAddressAsync(addr).and_then(|op| op.get())
                     });
 
-                    if let Ok(device) = dev_res {
-                        let session_opt = device
-                            .BluetoothDeviceId()
-                            .ok()
-                            .and_then(|id| GattSession::FromDeviceIdAsync(&id).ok())
-                            .and_then(|op| op.get().ok());
-                        if let Some(ref sess) = session_opt {
-                            let _ = sess.SetMaintainConnection(true);
+                    let device = match dev_res {
+                        Ok(d) => d,
+                        Err(e) => {
+                            controller.record_ble_diagnostic(
+                                false,
+                                Some(format!("{adv_diag} • fromAddr={e:?}")),
+                            );
+                            continue;
                         }
+                    };
 
-                        // Use Uncached discovery so newly opened phone GATT servers are never missed
-                        let svcs_res = device
-                            .GetGattServicesForUuidWithCacheModeAsync(
-                                service_guid,
-                                BluetoothCacheMode::Uncached,
-                            )
-                            .and_then(|op| op.get())
-                            .or_else(|_| {
-                                device
-                                    .GetGattServicesForUuidAsync(service_guid)
-                                    .and_then(|op| op.get())
-                            });
+                    let session_opt = device
+                        .BluetoothDeviceId()
+                        .ok()
+                        .and_then(|id| GattSession::FromDeviceIdAsync(&id).ok())
+                        .and_then(|op| op.get().ok());
+                    if let Some(ref sess) = session_opt {
+                        let _ = sess.SetMaintainConnection(true);
+                    }
 
-                        if let Ok(svcs) = svcs_res {
-                            if svcs.Status().ok() == Some(GattCommunicationStatus::Success) {
-                                if let Ok(svc_list) = svcs.Services() {
-                                    if svc_list.Size().unwrap_or(0) > 0 {
-                                        if let Ok(svc) = svc_list.GetAt(0) {
-                                            let chars_res = svc
-                                                .GetCharacteristicsForUuidWithCacheModeAsync(
-                                                    char_guid,
-                                                    BluetoothCacheMode::Uncached,
-                                                )
-                                                .and_then(|op| op.get())
-                                                .or_else(|_| {
-                                                    svc.GetCharacteristicsForUuidAsync(char_guid)
-                                                        .and_then(|op| op.get())
-                                                });
-
-                                            if let Ok(chars) = chars_res {
-                                                if chars.Status().ok()
-                                                    == Some(GattCommunicationStatus::Success)
-                                                {
-                                                    if let Ok(ch_list) = chars.Characteristics() {
-                                                        if ch_list.Size().unwrap_or(0) > 0 {
-                                                            if let Ok(ch) = ch_list.GetAt(0) {
-                                                                let ctrl_n =
-                                                                    Arc::clone(&controller);
-                                                                let val_handler = TypedEventHandler::<
-                                                                    GattCharacteristic,
-                                                                    GattValueChangedEventArgs,
-                                                                >::new(
-                                                                    move |_s, args| {
-                                                                        if let Some(args) = args {
-                                                                            if let Ok(buf) = args
-                                                                                .CharacteristicValue(
-                                                                                )
-                                                                            {
-                                                                                if let Ok(bytes) =
-                                                                                    ibuffer_to_vec(
-                                                                                        &buf,
-                                                                                    )
-                                                                                {
-                                                                                    ctrl_n.handle_incoming_frame(&bytes, rssi);
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                        Ok(())
-                                                                    },
-                                                                );
-                                                                let _ =
-                                                                    ch.ValueChanged(&val_handler);
-                                                                let _ = ch
-                                                                    .WriteClientCharacteristicConfigurationDescriptorAsync(
-                                                                        GattClientCharacteristicConfigurationDescriptorValue::Notify,
-                                                                    )
-                                                                    .and_then(|op| op.get());
-
-                                                                let max_frame_bytes = session_opt
-                                                                    .as_ref()
-                                                                    .and_then(|s| s.MaxPduSize().ok())
-                                                                    .map(|pdu| {
-                                                                        let usable = (pdu as usize)
-                                                                            .saturating_sub(3);
-                                                                        if usable >= 48 {
-                                                                            usable.min(
-                                                                                DEFAULT_MAX_FRAME_BYTES,
-                                                                            )
-                                                                        } else {
-                                                                            DEFAULT_MAX_FRAME_BYTES
-                                                                        }
-                                                                    })
-                                                                    .unwrap_or(DEFAULT_MAX_FRAME_BYTES);
-
-                                                                // Send verified immediate ANNOUNCE to remote phone
-                                                                let announce_pkt =
-                                                                    controller.build_announce_packet();
-                                                                let mut ok_write = true;
-                                                                for frame in split_into_frames(
-                                                                    &announce_pkt,
-                                                                    max_frame_bytes,
-                                                                ) {
-                                                                    if !write_frame_verified(
-                                                                        &ch, &frame,
-                                                                    ) {
-                                                                        ok_write = false;
-                                                                    }
-                                                                }
-
-                                                                if ok_write {
-                                                                    connected.lock().unwrap().insert(
-                                                                        addr,
-                                                                        RemotePeerConn {
-                                                                            _device: device,
-                                                                            _service: svc,
-                                                                            session: session_opt,
-                                                                            characteristic: ch,
-                                                                        },
-                                                                    );
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                    // Discover Bitchat GATT service: try Uncached UUID lookup, then Cached UUID lookup,
+                    // then full Uncached service enumeration (handles Intel/Realtek driver filter quirks).
+                    let mut found_svc: Option<GattDeviceService> = None;
+                    let mut svc_err = "noSvc".to_string();
+                    for attempt in 0..3 {
+                        let res = match attempt {
+                            0 => device
+                                .GetGattServicesForUuidWithCacheModeAsync(
+                                    service_guid,
+                                    BluetoothCacheMode::Uncached,
+                                )
+                                .and_then(|op| op.get()),
+                            1 => device
+                                .GetGattServicesForUuidAsync(service_guid)
+                                .and_then(|op| op.get()),
+                            _ => device
+                                .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
+                                .and_then(|op| op.get()),
+                        };
+                        match res {
+                            Ok(svcs) => {
+                                let status = svcs.Status().ok();
+                                if status == Some(GattCommunicationStatus::Success) {
+                                    if let Ok(list) = svcs.Services() {
+                                        let len = list.Size().unwrap_or(0);
+                                        for i in 0..len {
+                                            if let Ok(s) = list.GetAt(i) {
+                                                if s.Uuid().ok() == Some(service_guid) {
+                                                    found_svc = Some(s);
+                                                    break;
                                                 }
                                             }
                                         }
+                                        if found_svc.is_some() {
+                                            break;
+                                        }
+                                        svc_err = format!("svcNotFound(n={len})");
                                     }
+                                } else {
+                                    svc_err = format!("svcStatus={status:?}");
                                 }
+                            }
+                            Err(e) => {
+                                svc_err = format!("svcErr={e:?}");
                             }
                         }
                     }
+
+                    let Some(svc) = found_svc else {
+                        controller.record_ble_diagnostic(
+                            false,
+                            Some(format!("{adv_diag} • {svc_err}")),
+                        );
+                        continue;
+                    };
+
+                    // Discover Bitchat characteristic with fallback to full characteristic enumeration
+                    let mut found_ch: Option<GattCharacteristic> = None;
+                    let mut ch_err = "noChar".to_string();
+                    for attempt in 0..3 {
+                        let res = match attempt {
+                            0 => svc
+                                .GetCharacteristicsForUuidWithCacheModeAsync(
+                                    char_guid,
+                                    BluetoothCacheMode::Uncached,
+                                )
+                                .and_then(|op| op.get()),
+                            1 => svc
+                                .GetCharacteristicsForUuidAsync(char_guid)
+                                .and_then(|op| op.get()),
+                            _ => svc
+                                .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Uncached)
+                                .and_then(|op| op.get()),
+                        };
+                        match res {
+                            Ok(chars) => {
+                                let status = chars.Status().ok();
+                                if status == Some(GattCommunicationStatus::Success) {
+                                    if let Ok(list) = chars.Characteristics() {
+                                        let len = list.Size().unwrap_or(0);
+                                        for i in 0..len {
+                                            if let Ok(c) = list.GetAt(i) {
+                                                if c.Uuid().ok() == Some(char_guid) {
+                                                    found_ch = Some(c);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if found_ch.is_some() {
+                                            break;
+                                        }
+                                        ch_err = format!("charNotFound(n={len})");
+                                    }
+                                } else {
+                                    ch_err = format!("charStatus={status:?}");
+                                }
+                            }
+                            Err(e) => {
+                                ch_err = format!("charErr={e:?}");
+                            }
+                        }
+                    }
+
+                    let Some(ch) = found_ch else {
+                        controller.record_ble_diagnostic(
+                            false,
+                            Some(format!("{adv_diag} • {ch_err}")),
+                        );
+                        continue;
+                    };
+
+                    let ctrl_n = Arc::clone(&controller);
+                    let val_handler = TypedEventHandler::<
+                        GattCharacteristic,
+                        GattValueChangedEventArgs,
+                    >::new(move |_s, args| {
+                        if let Some(args) = args {
+                            if let Ok(buf) = args.CharacteristicValue() {
+                                if let Ok(bytes) = ibuffer_to_vec(&buf) {
+                                    ctrl_n.handle_incoming_frame(&bytes, rssi);
+                                }
+                            }
+                        }
+                        Ok(())
+                    });
+                    let _ = ch.ValueChanged(&val_handler);
+                    let cccd_status = ch
+                        .WriteClientCharacteristicConfigurationDescriptorAsync(
+                            GattClientCharacteristicConfigurationDescriptorValue::Notify,
+                        )
+                        .and_then(|op| op.get())
+                        .ok();
+
+                    // Brief pause so Android's BluetoothGattServer finishes onDescriptorWriteRequest
+                    std::thread::sleep(Duration::from_millis(120));
+
+                    let peer_conn = RemotePeerConn {
+                        _device: device,
+                        _service: svc,
+                        session: session_opt,
+                        characteristic: ch,
+                        consecutive_failures: 0,
+                    };
+                    let frame_budget = peer_conn.effective_frame_budget();
+                    let pdu_dbg = peer_conn
+                        .session
+                        .as_ref()
+                        .and_then(|s| s.MaxPduSize().ok())
+                        .unwrap_or(0);
+                    let announce_pkt = controller.build_announce_packet();
+                    let mut ann_status = "OK".to_string();
+                    for frame in split_into_frames(&announce_pkt, frame_budget) {
+                        if let Err(err) = write_frame_verified(&peer_conn.characteristic, &frame) {
+                            ann_status = err;
+                        }
+                    }
+
+                    // Always keep the connected peer handle alive even if the first announce needs a retry
+                    connected.lock().unwrap().insert(addr, peer_conn);
+                    controller.record_ble_diagnostic(
+                        false,
+                        Some(format!(
+                            "{adv_diag} • linked(pdu={pdu_dbg}, cccd={cccd_status:?}, ann={ann_status})"
+                        )),
+                    );
                 }
 
                 // Drain outbound Bitchat packets to BOTH Peripheral subscribers AND connected Central peers
@@ -566,13 +684,13 @@ pub fn spawn_ble_transport(
 
                     let mut dead_addrs = Vec::new();
                     {
-                        let map = connected.lock().unwrap();
-                        for (&addr, peer) in map.iter() {
+                        let mut map = connected.lock().unwrap();
+                        for (&addr, peer) in map.iter_mut() {
                             let frames = split_into_frames(&packet, peer.effective_frame_budget());
                             let multi = frames.len() > 1;
                             let mut peer_ok = true;
                             for frame in frames {
-                                if !write_frame_verified(&peer.characteristic, &frame) {
+                                if write_frame_verified(&peer.characteristic, &frame).is_err() {
                                     peer_ok = false;
                                     break;
                                 }
@@ -580,8 +698,14 @@ pub fn spawn_ble_transport(
                                     std::thread::sleep(Duration::from_millis(35));
                                 }
                             }
-                            if !peer_ok {
-                                dead_addrs.push(addr);
+                            if peer_ok {
+                                peer.consecutive_failures = 0;
+                            } else {
+                                peer.consecutive_failures =
+                                    peer.consecutive_failures.saturating_add(1);
+                                if peer.consecutive_failures >= 3 {
+                                    dead_addrs.push(addr);
+                                }
                             }
                         }
                     }
@@ -613,14 +737,24 @@ pub fn spawn_ble_transport(
                     }
                     let mut dead_addrs = Vec::new();
                     {
-                        let map = connected.lock().unwrap();
-                        for (&addr, peer) in map.iter() {
+                        let mut map = connected.lock().unwrap();
+                        for (&addr, peer) in map.iter_mut() {
+                            let mut hb_ok = true;
                             for frame in
                                 split_into_frames(&announce_pkt, peer.effective_frame_budget())
                             {
-                                if !write_frame_verified(&peer.characteristic, &frame) {
-                                    dead_addrs.push(addr);
+                                if write_frame_verified(&peer.characteristic, &frame).is_err() {
+                                    hb_ok = false;
                                     break;
+                                }
+                            }
+                            if hb_ok {
+                                peer.consecutive_failures = 0;
+                            } else {
+                                peer.consecutive_failures =
+                                    peer.consecutive_failures.saturating_add(1);
+                                if peer.consecutive_failures >= 3 {
+                                    dead_addrs.push(addr);
                                 }
                             }
                         }
