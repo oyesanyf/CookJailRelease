@@ -232,105 +232,83 @@ impl BleBridgeClient {
         Self { base_url, http }
     }
 
+    async fn parse_snapshot(resp: reqwest::Response) -> Option<MeshUiSnapshot> {
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body = resp.bytes().await.ok()?;
+        serde_json::from_slice::<MeshUiSnapshot>(&body).ok()
+    }
+
+    async fn post_json<T: Serialize>(&self, path: &str, payload: &T) -> Option<MeshUiSnapshot> {
+        let url = format!("{}{path}", self.base_url);
+        let body = serde_json::to_vec(payload).ok()?;
+        let resp = self
+            .http
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .ok()?;
+        Self::parse_snapshot(resp).await
+    }
+
     pub async fn get_state(&self) -> Option<MeshUiSnapshot> {
         let url = format!("{}/api/ble/state", self.base_url);
         let resp = self.http.get(url).send().await.ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+        Self::parse_snapshot(resp).await
     }
 
     pub async fn toggle(&self, enabled: bool) -> Option<MeshUiSnapshot> {
-        let url = format!("{}/api/ble/toggle", self.base_url);
-        let resp = self
-            .http
-            .post(url)
-            .json(&TogglePayload { enabled })
-            .send()
+        self.post_json("/api/ble/toggle", &TogglePayload { enabled })
             .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
     }
 
     pub async fn send_message(&self, text: &str) -> Option<MeshUiSnapshot> {
-        let url = format!("{}/api/ble/message", self.base_url);
-        let resp = self
-            .http
-            .post(url)
-            .json(&MessagePayload {
+        self.post_json(
+            "/api/ble/message",
+            &MessagePayload {
                 text: text.to_string(),
-            })
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+            },
+        )
+        .await
     }
 
     pub async fn send_beacon(&self, beacon: &str) -> Option<MeshUiSnapshot> {
-        let url = format!("{}/api/ble/beacon", self.base_url);
-        let resp = self
-            .http
-            .post(url)
-            .json(&BeaconPayload {
+        self.post_json(
+            "/api/ble/beacon",
+            &BeaconPayload {
                 beacon: beacon.to_string(),
-            })
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+            },
+        )
+        .await
     }
 
     pub async fn toggle_mute(&self, peer_id_hex: &str) -> Option<MeshUiSnapshot> {
-        let url = format!("{}/api/ble/mute", self.base_url);
-        let resp = self
-            .http
-            .post(url)
-            .json(&MutePayload {
+        self.post_json(
+            "/api/ble/mute",
+            &MutePayload {
                 peer_id_hex: peer_id_hex.to_string(),
-            })
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+            },
+        )
+        .await
     }
 
     pub async fn clear(&self) -> Option<MeshUiSnapshot> {
         let url = format!("{}/api/ble/clear", self.base_url);
         let resp = self.http.post(url).send().await.ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+        Self::parse_snapshot(resp).await
     }
 
     pub async fn broadcast_board(&self, snapshot: &QueueSnapshot, force: bool) -> Option<MeshUiSnapshot> {
-        let url = format!("{}/api/ble/broadcast-board", self.base_url);
-        let resp = self
-            .http
-            .post(url)
-            .json(&BroadcastBoardPayload {
+        self.post_json(
+            "/api/ble/broadcast-board",
+            &BroadcastBoardPayload {
                 snapshot: snapshot.clone(),
                 force,
-            })
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() {
-            return None;
-        }
-        resp.json::<MeshUiSnapshot>().await.ok()
+            },
+        )
+        .await
     }
 }
