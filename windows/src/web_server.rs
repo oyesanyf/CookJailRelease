@@ -13,6 +13,24 @@ use std::sync::Arc;
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const APP_CSS: &str = include_str!("../ui/app.css");
 const APP_JS: &str = include_str!("../ui/app.js");
+const FAVICON_ICO: &[u8] = include_bytes!("../assets/app_icon.ico");
+const ICON_32_PNG: &[u8] = include_bytes!("../assets/icon_32.png");
+const ICON_192_PNG: &[u8] = include_bytes!("../assets/icon_192.png");
+
+const WEB_MANIFEST_JSON: &str = r##"{
+  "name": "Cook County Release Monitor — Division 5",
+  "short_name": "Cook Release",
+  "description": "Independent Cook County Jail (Division 5) release queue monitor & Nearby Bluetooth volunteer mesh.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1118",
+  "theme_color": "#0369a1",
+  "icons": [
+    { "src": "/icon-32.png", "sizes": "32x32", "type": "image/png" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/favicon.ico", "sizes": "16x16 32x32 48x48 64x64 256x256", "type": "image/x-icon" }
+  ]
+}"##;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,11 +55,39 @@ struct StartBreakRequest {
     minutes: i32,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshToggleRequest {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshMessageRequest {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshBeaconRequest {
+    beacon: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeshMuteRequest {
+    peer_id_hex: String,
+}
+
 pub fn build_router(runtime: Arc<AppRuntime>) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/app.css", get(serve_css))
         .route("/app.js", get(serve_js))
+        .route("/favicon.ico", get(serve_favicon))
+        .route("/icon-32.png", get(serve_icon_32))
+        .route("/icon-192.png", get(serve_icon_192))
+        .route("/manifest.webmanifest", get(serve_manifest))
         .route("/api/health", get(api_health))
         .route("/api/state", get(api_state))
         .route("/api/refresh", post(api_refresh))
@@ -52,6 +98,12 @@ pub fn build_router(runtime: Arc<AppRuntime>) -> Router {
         .route("/api/break/end", post(api_end_break))
         .route("/api/alerts/clear", post(api_clear_alerts))
         .route("/api/report", get(api_report))
+        .route("/api/mesh/toggle", post(api_mesh_toggle))
+        .route("/api/mesh/message", post(api_mesh_message))
+        .route("/api/mesh/beacon", post(api_mesh_beacon))
+        .route("/api/mesh/mute", post(api_mesh_mute))
+        .route("/api/mesh/clear", post(api_mesh_clear))
+        .route("/api/mesh/broadcast-board", post(api_mesh_broadcast_board))
         .layer(middleware::from_fn(security_headers_and_fetch_metadata))
         .with_state(runtime)
 }
@@ -98,7 +150,7 @@ async fn security_headers_and_fetch_metadata(
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         ),
     );
     headers.insert(
@@ -147,6 +199,10 @@ async fn serve_css() -> impl IntoResponse {
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/css; charset=utf-8"),
     );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
     (headers, APP_CSS)
 }
 
@@ -156,7 +212,57 @@ async fn serve_js() -> impl IntoResponse {
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/javascript; charset=utf-8"),
     );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
     (headers, APP_JS)
+}
+
+async fn serve_favicon() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("image/x-icon"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    (headers, FAVICON_ICO)
+}
+
+async fn serve_icon_32() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    (headers, ICON_32_PNG)
+}
+
+async fn serve_icon_192() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    (headers, ICON_192_PNG)
+}
+
+async fn serve_manifest() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/manifest+json; charset=utf-8"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    (headers, WEB_MANIFEST_JSON)
 }
 
 async fn api_health(State(rt): State<Arc<AppRuntime>>) -> Json<HealthResponse> {
@@ -178,8 +284,7 @@ async fn api_state(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
 
 async fn api_refresh(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
     let _ = rt.refresh_queue().await;
-    let state = rt.get_state_response().await;
-    Json(state)
+    Json(rt.get_state_response().await)
 }
 
 async fn api_add_watchlist(
@@ -233,4 +338,46 @@ async fn api_report(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
         )],
         report,
     )
+}
+
+async fn api_mesh_toggle(
+    State(rt): State<Arc<AppRuntime>>,
+    Json(req): Json<MeshToggleRequest>,
+) -> impl IntoResponse {
+    rt.toggle_mesh(req.enabled).await;
+    Json(rt.get_state_response().await)
+}
+
+async fn api_mesh_message(
+    State(rt): State<Arc<AppRuntime>>,
+    Json(req): Json<MeshMessageRequest>,
+) -> impl IntoResponse {
+    let _ = rt.send_mesh_message(&req.text);
+    Json(rt.get_state_response().await)
+}
+
+async fn api_mesh_beacon(
+    State(rt): State<Arc<AppRuntime>>,
+    Json(req): Json<MeshBeaconRequest>,
+) -> impl IntoResponse {
+    let _ = rt.send_mesh_beacon(&req.beacon);
+    Json(rt.get_state_response().await)
+}
+
+async fn api_mesh_mute(
+    State(rt): State<Arc<AppRuntime>>,
+    Json(req): Json<MeshMuteRequest>,
+) -> impl IntoResponse {
+    rt.toggle_mute_peer(&req.peer_id_hex);
+    Json(rt.get_state_response().await)
+}
+
+async fn api_mesh_clear(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
+    rt.clear_mesh_history();
+    Json(rt.get_state_response().await)
+}
+
+async fn api_mesh_broadcast_board(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
+    let _ = rt.broadcast_mesh_board().await;
+    Json(rt.get_state_response().await)
 }

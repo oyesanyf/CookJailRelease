@@ -1,6 +1,6 @@
 "use strict";
 
-// Cook County Release Monitor — Windows Desktop UI
+// Cook County Release Monitor — Windows Desktop UI (v1.3.2)
 // Security invariant: zero innerHTML / unsafe HTML sinks; 100% safe DOM node construction.
 
 const uiState = {
@@ -12,6 +12,7 @@ const uiState = {
   // Remember open state of Queue groups across background refreshes
   openQueueGroups: new Set(["IMMINENT", "WATCHED"]),
   lastQueueListKey: "",
+  lastMeshChatKey: "",
   breakMetricsExpanded: false,
   toastTimer: null,
 };
@@ -59,17 +60,17 @@ async function apiDelete(path) {
 
 function applyTheme(pref) {
   const root = document.documentElement;
-  const btn = document.getElementById("btn-theme");
+  const lbl = document.getElementById("btn-theme-label");
   const select = document.getElementById("pref-theme");
   if (pref === "NIGHT_SHIFT") {
     root.setAttribute("data-theme", "dark");
-    btn.textContent = "Theme: Night";
+    lbl.textContent = "Theme: Night";
   } else if (pref === "DAYLIGHT") {
     root.setAttribute("data-theme", "light");
-    btn.textContent = "Theme: Day";
+    lbl.textContent = "Theme: Day";
   } else {
     root.removeAttribute("data-theme");
-    btn.textContent = "Theme: System";
+    lbl.textContent = "Theme: System";
   }
   if (select && select.value !== pref) select.value = pref;
 }
@@ -98,6 +99,18 @@ function formatClock(epochMs) {
       hour: "numeric",
       minute: "2-digit",
       timeZoneName: "short",
+    }).format(new Date(epochMs));
+  } catch (_) {
+    return new Date(epochMs).toLocaleTimeString();
+  }
+}
+
+function formatShortTime(epochMs) {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Chicago",
+      hour: "numeric",
+      minute: "2-digit",
     }).format(new Date(epochMs));
   } catch (_) {
     return new Date(epochMs).toLocaleTimeString();
@@ -165,6 +178,7 @@ function buildBreakCard(snapshot, data, showDetailedMetrics) {
   const brk = data.activeBreak;
   const isInterrupted = brk?.interruptedByImminent === true;
   const isOnBreak = brk && !isInterrupted && brk.remainingSec > 0;
+  const meshActive = data.mesh?.transportState === "ACTIVE";
 
   let bannerClass = "break-card";
   let badgeText = "STAY POSTED";
@@ -198,6 +212,9 @@ function buildBreakCard(snapshot, data, showDetailedMetrics) {
   if (isInterrupted) {
     card.appendChild(el("div", "row-title", "Imminent release posted — wrap up your break and return to Division 5."));
     card.appendChild(el("div", "body-small", adv.guidance));
+    if (meshActive) {
+      card.appendChild(el("div", "muted-meta", "Posted early-return alert to Nearby Bluetooth Chat."));
+    }
     const endBtn = el("button", "btn btn-primary", "Dismiss / I'm Back at Division 5");
     endBtn.type = "button";
     endBtn.addEventListener("click", handleEndBreak);
@@ -207,7 +224,13 @@ function buildBreakCard(snapshot, data, showDetailedMetrics) {
       el("div", "banner-title", "Break Timer: " + formatCountdown(brk.remainingSec) + " remaining (back ~" + brk.returnTimeLabel + ")")
     );
     card.appendChild(
-      el("div", "body-small", "Shift Mode (3-min auto-refresh) and Imminent Release alerts are active while you step away.")
+      el(
+        "div",
+        "body-small",
+        meshActive
+          ? "Shift Mode (3-min sync), Imminent Release alerts, and Nearby Bluetooth Chat break updates are active."
+          : "Shift Mode (3-min auto-refresh) and Imminent Release alerts are active while you step away."
+      )
     );
     const endBtn = el("button", "btn btn-ghost", "End Break / I'm Back");
     endBtn.type = "button";
@@ -230,6 +253,9 @@ function buildBreakCard(snapshot, data, showDetailedMetrics) {
         row.appendChild(btn);
       });
       card.appendChild(row);
+      if (meshActive) {
+        card.appendChild(el("div", "muted-meta", "Starting a break automatically posts your return time in Nearby Bluetooth Chat."));
+      }
     }
   }
 
@@ -352,9 +378,29 @@ function buildSparklineSvg(ql) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("class", "sparkline-svg");
-  svg.setAttribute("viewBox", "0 0 600 115");
+  svg.setAttribute("viewBox", "0 0 600 120");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Active queue length trend sparkline");
+
+  const defs = document.createElementNS(ns, "defs");
+  const grad = document.createElementNS(ns, "linearGradient");
+  grad.setAttribute("id", "ccrmSparkGrad");
+  grad.setAttribute("x1", "0");
+  grad.setAttribute("y1", "0");
+  grad.setAttribute("x2", "0");
+  grad.setAttribute("y2", "1");
+  const s1 = document.createElementNS(ns, "stop");
+  s1.setAttribute("offset", "0%");
+  s1.setAttribute("stop-color", "var(--accent)");
+  s1.setAttribute("stop-opacity", "0.28");
+  const s2 = document.createElementNS(ns, "stop");
+  s2.setAttribute("offset", "100%");
+  s2.setAttribute("stop-color", "var(--accent)");
+  s2.setAttribute("stop-opacity", "0.02");
+  grad.appendChild(s1);
+  grad.appendChild(s2);
+  defs.appendChild(grad);
+  svg.appendChild(defs);
 
   const minY = Math.max(0, ql.minLength - 1);
   const maxY = Math.max(ql.minLength + 2, ql.maxLength + 1);
@@ -362,11 +408,10 @@ function buildSparklineSvg(ql) {
   const padX = 10;
   const padY = 12;
   const w = 600 - padX * 2;
-  const h = 115 - padY * 2;
+  const h = 120 - padY * 2;
 
   const yFor = (val) => padY + h - ((val - minY) / span) * h;
 
-  // Mean dashed reference line
   const meanLine = document.createElementNS(ns, "line");
   const meanY = yFor(ql.meanLength);
   meanLine.setAttribute("x1", String(padX));
@@ -378,20 +423,43 @@ function buildSparklineSvg(ql) {
   meanLine.setAttribute("stroke-width", "1.5");
   svg.appendChild(meanLine);
 
-  const pts = samples.map((s, idx) => {
+  const coords = samples.map((s, idx) => {
     const x = padX + (idx / Math.max(1, samples.length - 1)) * w;
     const y = yFor(s.activeQueueLength);
-    return x.toFixed(1) + "," + y.toFixed(1);
+    return [x, y];
   });
+  const pts = coords.map(([x, y]) => x.toFixed(1) + "," + y.toFixed(1));
+
+  if (coords.length >= 2) {
+    const areaPts = [
+      coords[0][0].toFixed(1) + "," + (padY + h).toFixed(1),
+      ...pts,
+      coords[coords.length - 1][0].toFixed(1) + "," + (padY + h).toFixed(1),
+    ];
+    const area = document.createElementNS(ns, "polygon");
+    area.setAttribute("fill", "url(#ccrmSparkGrad)");
+    area.setAttribute("points", areaPts.join(" "));
+    svg.appendChild(area);
+  }
 
   const poly = document.createElementNS(ns, "polyline");
   poly.setAttribute("fill", "none");
   poly.setAttribute("stroke", "var(--accent)");
-  poly.setAttribute("stroke-width", "2.5");
+  poly.setAttribute("stroke-width", "2.6");
   poly.setAttribute("stroke-linecap", "round");
   poly.setAttribute("stroke-linejoin", "round");
   poly.setAttribute("points", pts.join(" "));
   svg.appendChild(poly);
+
+  if (coords.length > 0) {
+    const last = coords[coords.length - 1];
+    const dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("cx", last[0].toFixed(1));
+    dot.setAttribute("cy", last[1].toFixed(1));
+    dot.setAttribute("r", "4");
+    dot.setAttribute("fill", "var(--accent)");
+    svg.appendChild(dot);
+  }
 
   return svg;
 }
@@ -456,7 +524,9 @@ function renderQueueTab(data) {
   bannerEl.className = bClass;
   const bHead = el("div", "banner-head");
   bHead.appendChild(el("div", "banner-title", headline));
-  if (snapshot.isFromOfflineCache) {
+  if (data.isViaMesh) {
+    bHead.appendChild(el("span", "pill pill-act", "VIA MESH"));
+  } else if (snapshot.isFromOfflineCache) {
     bHead.appendChild(el("span", "pill pill-nogo", "CACHED"));
   }
   bannerEl.appendChild(bHead);
@@ -523,8 +593,7 @@ function renderQueueTab(data) {
 
   renderFilterAndSortChips(watchlistSet.size);
 
-  // Records list (grouped collapsible accordion in default view; flat when searching/filtering)
-  // Memoized so 2-second countdown polls do not rebuild DOM cards or drop user focus/clicks.
+  // Memoized Records list so 2-second countdown polls do not drop user focus/clicks
   const listKey = [
     snapshot.fetchedAtMs,
     snapshot.records.length,
@@ -864,6 +933,151 @@ function renderStatsTab(data) {
   });
 }
 
+function renderNearbyTab(data) {
+  const mesh = data.mesh;
+  if (!mesh) return;
+
+  const active = mesh.transportState === "ACTIVE";
+  const hero = document.getElementById("mesh-hero-card");
+  hero.classList.toggle("mesh-active", active);
+
+  const toggle = document.getElementById("mesh-enabled-toggle");
+  toggle.checked = active;
+  document.getElementById("mesh-toggle-text").textContent = active ? "ON" : "OFF";
+
+  const sub = document.getElementById("mesh-hero-sub");
+  if (mesh.statusNote) {
+    sub.textContent = mesh.statusNote;
+  } else if (active) {
+    sub.textContent = "Active as " + mesh.localHandle + " • Interoperates with nearby Android & iPhone volunteers";
+  } else {
+    sub.textContent = "Off by default • Toggle ON outside Division 5 to chat over Bluetooth with no cell signal";
+  }
+
+  document.getElementById("mesh-handle-pill").textContent = "Shift ID: " + mesh.localHandle;
+  const rolePill = document.getElementById("mesh-role-pill");
+  if (active) {
+    rolePill.className = "pill pill-imm";
+    rolePill.textContent = mesh.peripheralRoleActive ? "Central + Peripheral BLE" : "Central BLE Scanner";
+  } else if (mesh.transportState === "BLUETOOTH_DISABLED") {
+    rolePill.className = "pill pill-nogo";
+    rolePill.textContent = "Bluetooth Radio OFF";
+  } else if (mesh.transportState === "UNSUPPORTED") {
+    rolePill.className = "pill pill-nogo";
+    rolePill.textContent = "No BLE Adapter";
+  } else {
+    rolePill.className = "pill pill-muted";
+    rolePill.textContent = "Radio Idle";
+  }
+
+  const shareBoardBtn = document.getElementById("btn-mesh-share-board");
+  shareBoardBtn.classList.toggle("hidden", !active || !data.snapshot || data.snapshot.isFromOfflineCache);
+
+  const relayedSlot = document.getElementById("mesh-relayed-slot");
+  clear(relayedSlot);
+  if (mesh.latestRelayedSummary) {
+    const rel = mesh.latestRelayedSummary;
+    const box = el("div", "banner banner-act");
+    const h = el("div", "banner-head");
+    h.appendChild(el("div", "row-title", "Received Offline Board Update (via Bluetooth Mesh)"));
+    h.appendChild(el("span", "pill pill-act", rel.hopCount + " hop"));
+    box.appendChild(h);
+    box.appendChild(
+      el(
+        "div",
+        "body-small",
+        "From " +
+          (rel.relayedByHandle || "nearby peer") +
+          ": " +
+          rel.imminentCount +
+          " imminent • " +
+          rel.activeProcessingCount +
+          " reviewing • " +
+          rel.noGoHoldCount +
+          " NO GO (" +
+          (rel.officialBoardTimestamp || formatClock(rel.fetchedAtMs)) +
+          ")"
+      )
+    );
+    relayedSlot.appendChild(box);
+  }
+
+  const activeArea = document.getElementById("mesh-active-area");
+  activeArea.classList.toggle("hidden", !active && (mesh.messages || []).length === 0);
+
+  // Peers list
+  const peers = mesh.peers || [];
+  const mutedSet = new Set(mesh.mutedPeerIds || []);
+  document.getElementById("mesh-peers-title").textContent = "Nearby Volunteers (" + peers.length + ")";
+  const peersList = document.getElementById("mesh-peers-list");
+  clear(peersList);
+  if (peers.length === 0) {
+    peersList.appendChild(
+      el(
+        "span",
+        "muted-meta",
+        active
+          ? "Scanning for nearby Android, iPhone, and Windows volunteers running Nearby Bluetooth Chat..."
+          : "Turn Nearby Bluetooth Chat ON to discover nearby volunteers."
+      )
+    );
+  } else {
+    peers.forEach((p) => {
+      const item = el("div", "peer-pill");
+      item.appendChild(el("strong", "", p.handle));
+      item.appendChild(el("span", "muted-meta", p.rssi + " dBm"));
+      const muteBtn = el("button", "btn btn-link", mutedSet.has(p.peerIdHex) ? "Unmute" : "Mute");
+      muteBtn.type = "button";
+      muteBtn.addEventListener("click", () => handleToggleMutePeer(p.peerIdHex));
+      item.appendChild(muteBtn);
+      peersList.appendChild(item);
+    });
+  }
+
+  // Chat feed (memoized to avoid scroll jump during 2s poll)
+  const msgs = mesh.messages || [];
+  const chatKey = msgs.map((m) => m.id).join(",") + "|" + (mesh.mutedPeerIds || []).join(",");
+  if (chatKey !== uiState.lastMeshChatKey) {
+    uiState.lastMeshChatKey = chatKey;
+    const feed = document.getElementById("mesh-chat-feed");
+    clear(feed);
+    if (msgs.length === 0) {
+      feed.appendChild(
+        el(
+          "div",
+          "muted-meta",
+          "No messages yet. Tap a one-tap check-in above or send a message — break timer updates also post automatically when Nearby Chat is ON."
+        )
+      );
+    } else {
+      msgs.forEach((m) => {
+        const row = el("div", "chat-row " + (m.isFromSelf ? "from-self" : "from-peer"));
+        const meta = el("div", "chat-meta");
+        meta.appendChild(
+          el(
+            "span",
+            "",
+            (m.isFromSelf ? "You (" + m.senderHandle + ")" : m.senderHandle) +
+              (m.hopCount > 0 ? " • " + m.hopCount + " hop" : "") +
+              " • " +
+              formatShortTime(m.timestampMs)
+          )
+        );
+        if (!m.isFromSelf) {
+          const mute = el("button", "btn btn-link", "Mute");
+          mute.type = "button";
+          mute.addEventListener("click", () => handleToggleMutePeer(m.senderIdHex));
+          meta.appendChild(mute);
+        }
+        row.appendChild(meta);
+        row.appendChild(el("div", "chat-bubble", m.text));
+        feed.appendChild(row);
+      });
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+}
+
 function renderShiftTab(data) {
   const prefs = data.preferences;
   document.getElementById("pref-auto-refresh").checked = !!prefs.autoRefreshEnabled;
@@ -880,17 +1094,16 @@ function renderShiftTab(data) {
   document.getElementById("shift-alerts-summary").textContent =
     enabledAlerts + "/3 alerts ON • " + (data.alerts || []).length + " recent event(s)";
 
-  // Service status info box
   const svcBox = document.getElementById("service-info-box");
   clear(svcBox);
   svcBox.appendChild(
     statRow("Runtime Mode", data.serviceMode ? "Windows Service (CookJailReleaseService)" : "Foreground Local App")
   );
   svcBox.appendChild(statRow("Local Endpoint", window.location.origin + " (Loopback Only)"));
+  svcBox.appendChild(statRow("Bluetooth Mesh Protocol", "Bitchat v2 BLE (Android ↔ iPhone ↔ Windows)"));
   svcBox.appendChild(statRow("On-Device Data Folder", data.dataDir));
   svcBox.appendChild(statRow("App Version", "v" + data.appVersion));
 
-  // Recent alerts feed
   const alertsFeed = document.getElementById("alerts-feed");
   clear(alertsFeed);
   const alerts = data.alerts || [];
@@ -907,7 +1120,6 @@ function renderShiftTab(data) {
     });
   }
 
-  // Watchlist
   const watch = data.watchlist || [];
   document.getElementById("watchlist-title").textContent = "Pinned Booking Watchlist (" + watch.length + ")";
   document.getElementById("watchlist-summary").textContent =
@@ -938,7 +1150,6 @@ function renderShiftTab(data) {
     watchItems.appendChild(row);
   });
 
-  // Diagnostics
   const diag = document.getElementById("diagnostics-line");
   if (data.snapshot) {
     diag.textContent =
@@ -961,22 +1172,40 @@ function renderAll() {
   applyTheme(data.preferences?.themePreference || "SYSTEM");
 
   const pill = document.getElementById("service-pill");
+  const pillTxt = document.getElementById("service-pill-text");
   if (data.serviceMode) {
-    pill.textContent = "Windows Service Active";
+    pillTxt.textContent = "Windows Service Active";
     pill.className = "pill pill-service";
   } else {
-    pill.textContent = "Local Desktop App";
+    pillTxt.textContent = "Local Desktop App";
     pill.className = "pill pill-muted";
   }
 
   const sub = document.getElementById("topbar-subtitle");
+  const qBadge = document.getElementById("tab-badge-queue");
   if (data.snapshot) {
+    const activeCount = data.snapshot.statistics.totalActivelyReleasingCount;
     sub.textContent =
       "Division 5 • " +
-      data.snapshot.statistics.totalActivelyReleasingCount +
+      activeCount +
       " active • " +
       data.snapshot.totalPagesFetched +
-      " board pages";
+      " board pages" +
+      (data.isViaMesh ? " • via Bluetooth Mesh" : "");
+    qBadge.textContent = String(activeCount);
+    qBadge.classList.remove("hidden");
+  } else {
+    qBadge.classList.add("hidden");
+  }
+
+  const nBadge = document.getElementById("tab-badge-nearby");
+  if (data.mesh?.transportState === "ACTIVE") {
+    const pc = (data.mesh.peers || []).length;
+    nBadge.textContent = pc > 0 ? pc + " peer" + (pc === 1 ? "" : "s") : "ON";
+    nBadge.classList.add("tab-badge-active");
+  } else {
+    nBadge.textContent = "OFF";
+    nBadge.classList.remove("tab-badge-active");
   }
 
   const errEl = document.getElementById("error-banner");
@@ -988,11 +1217,13 @@ function renderAll() {
   }
 
   const refreshBtn = document.getElementById("btn-refresh");
+  const refreshLbl = document.getElementById("btn-refresh-label");
   refreshBtn.disabled = !!data.isLoading;
-  refreshBtn.textContent = data.isLoading ? "Syncing..." : "Refresh";
+  refreshLbl.textContent = data.isLoading ? "Syncing..." : "Refresh";
 
   renderQueueTab(data);
   renderStatsTab(data);
+  renderNearbyTab(data);
   renderShiftTab(data);
 }
 
@@ -1010,7 +1241,7 @@ async function pollState() {
 async function handleRefresh() {
   try {
     document.getElementById("btn-refresh").disabled = true;
-    document.getElementById("btn-refresh").textContent = "Syncing...";
+    document.getElementById("btn-refresh-label").textContent = "Syncing...";
     uiState.data = await apiPost("/api/refresh");
     renderAll();
     showToast("Live Cook County discharge board synced.");
@@ -1051,6 +1282,32 @@ async function handleEndBreak() {
     showToast("Break ended — welcome back to Division 5.");
   } catch (err) {
     showToast("Could not end break: " + err.message);
+  }
+}
+
+async function handleToggleMesh(enabled) {
+  try {
+    uiState.data = await apiPost("/api/mesh/toggle", { enabled });
+    renderAll();
+    if (enabled && uiState.data.mesh?.transportState === "ACTIVE") {
+      showToast("Nearby Bluetooth Chat is ON (" + uiState.data.mesh.localHandle + ").");
+    } else if (enabled && uiState.data.mesh?.statusNote) {
+      showToast(uiState.data.mesh.statusNote);
+    } else {
+      showToast("Nearby Bluetooth Chat turned OFF.");
+    }
+  } catch (err) {
+    showToast("Bluetooth toggle failed: " + err.message);
+  }
+}
+
+async function handleToggleMutePeer(peerIdHex) {
+  try {
+    uiState.data = await apiPost("/api/mesh/mute", { peerIdHex });
+    uiState.lastMeshChatKey = "";
+    renderAll();
+  } catch (err) {
+    showToast("Mute update failed: " + err.message);
   }
 }
 
@@ -1109,7 +1366,7 @@ function init() {
         b.classList.toggle("active", active);
         b.setAttribute("aria-selected", String(active));
       });
-      ["queue", "stats", "shift"].forEach((id) => {
+      ["queue", "stats", "nearby", "shift"].forEach((id) => {
         document.getElementById("panel-" + id).classList.toggle("hidden", id !== target);
       });
     });
@@ -1139,6 +1396,37 @@ function init() {
     uiState.searchQuery = "";
     clearSearchBtn.classList.add("hidden");
     if (uiState.data) renderQueueTab(uiState.data);
+  });
+
+  // Nearby Bluetooth Chat controls
+  document.getElementById("mesh-enabled-toggle").addEventListener("change", (e) => {
+    handleToggleMesh(e.target.checked);
+  });
+  document.getElementById("btn-mesh-share-board").addEventListener("click", async () => {
+    uiState.data = await apiPost("/api/mesh/broadcast-board");
+    renderAll();
+    showToast("Relayed public Cook County board summary over Bluetooth.");
+  });
+  document.querySelectorAll(".beacon-chip").forEach((chip) => {
+    chip.addEventListener("click", async () => {
+      uiState.data = await apiPost("/api/mesh/beacon", { beacon: chip.dataset.beacon });
+      renderAll();
+    });
+  });
+  document.getElementById("btn-mesh-clear").addEventListener("click", async () => {
+    uiState.data = await apiPost("/api/mesh/clear");
+    uiState.lastMeshChatKey = "";
+    renderAll();
+    showToast("Cleared local Nearby Chat history.");
+  });
+  document.getElementById("mesh-chat-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("mesh-chat-input");
+    const txt = inp.value.trim();
+    if (!txt) return;
+    uiState.data = await apiPost("/api/mesh/message", { text: txt });
+    inp.value = "";
+    renderAll();
   });
 
   // Preferences & watchlist form

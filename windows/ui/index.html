@@ -4,27 +4,86 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0369a1">
   <title>Cook County Release Monitor — Division 5</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=132">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icon-32.png?v=132">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=132">
+  <link rel="apple-touch-icon" href="/icon-192.png?v=132">
+  <link rel="manifest" href="/manifest.webmanifest?v=132">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-left">
-      <div class="brand-title">Cook County Release Monitor</div>
-      <div id="topbar-subtitle" class="brand-subtitle">Division 5 • Syncing live board...</div>
+    <div class="topbar-brand">
+      <img src="/icon-32.png" class="brand-logo" width="34" height="34" alt="">
+      <div class="topbar-left">
+        <div class="brand-title">Cook County Release Monitor</div>
+        <div id="topbar-subtitle" class="brand-subtitle">Division 5 • Syncing live board...</div>
+      </div>
     </div>
     <div class="topbar-actions">
-      <span id="service-pill" class="pill pill-muted">Local App</span>
-      <button id="btn-theme" type="button" class="btn btn-ghost" aria-label="Cycle theme">Theme: System</button>
-      <button id="btn-copy-report" type="button" class="btn btn-ghost">Copy Shift Report</button>
-      <button id="btn-refresh" type="button" class="btn btn-primary">Refresh</button>
+      <span id="service-pill" class="pill pill-muted">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="service-pill-text">Local App</span>
+      </span>
+      <button id="btn-theme" type="button" class="btn btn-ghost" aria-label="Cycle display theme">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>
+        <span id="btn-theme-label">Theme: System</span>
+      </button>
+      <button id="btn-copy-report" type="button" class="btn btn-ghost">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+        <span>Shift Report</span>
+      </button>
+      <button id="btn-refresh" type="button" class="btn btn-primary">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+          <polyline points="21 3 21 9 15 9"></polyline>
+        </svg>
+        <span id="btn-refresh-label">Refresh</span>
+      </button>
     </div>
   </header>
 
   <nav class="tabbar" role="tablist" aria-label="Main views">
-    <button type="button" class="tab active" data-tab="queue" role="tab" aria-selected="true">Queue</button>
-    <button type="button" class="tab" data-tab="stats" role="tab" aria-selected="false">Stats &amp; Break</button>
-    <button type="button" class="tab" data-tab="shift" role="tab" aria-selected="false">Shift &amp; Service</button>
+    <button type="button" class="tab active" data-tab="queue" role="tab" aria-selected="true">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <line x1="8" y1="6" x2="21" y2="6"></line>
+        <line x1="8" y1="12" x2="21" y2="12"></line>
+        <line x1="8" y1="18" x2="21" y2="18"></line>
+        <circle cx="3.5" cy="6" r="1"></circle>
+        <circle cx="3.5" cy="12" r="1"></circle>
+        <circle cx="3.5" cy="18" r="1"></circle>
+      </svg>
+      <span>Queue</span>
+      <span id="tab-badge-queue" class="tab-badge hidden">0</span>
+    </button>
+    <button type="button" class="tab" data-tab="stats" role="tab" aria-selected="false">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M3 3v18h18"></path>
+        <path d="M7 14l4-4 4 3 5-6"></path>
+      </svg>
+      <span>Stats &amp; Break</span>
+    </button>
+    <button type="button" class="tab" data-tab="nearby" role="tab" aria-selected="false">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"></path>
+      </svg>
+      <span>Nearby</span>
+      <span id="tab-badge-nearby" class="tab-badge">OFF</span>
+    </button>
+    <button type="button" class="tab" data-tab="shift" role="tab" aria-selected="false">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"></path>
+      </svg>
+      <span>Shift &amp; Service</span>
+    </button>
   </nav>
 
   <main class="container">
@@ -41,8 +100,14 @@
 
       <div class="search-row">
         <label for="search-input" class="sr-only">Search Booking Number</label>
-        <input id="search-input" type="search" inputmode="numeric" autocomplete="off"
-               placeholder="Search Booking # (e.g. 20260610163) or status...">
+        <div class="search-box">
+          <svg class="icon search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="search-input" type="search" inputmode="numeric" autocomplete="off"
+                 placeholder="Search Booking # (e.g. 20260610163) or discharge status...">
+        </div>
         <button id="btn-clear-search" type="button" class="btn btn-ghost hidden">Clear</button>
       </div>
       <div id="search-meta" class="muted-meta hidden"></div>
@@ -51,7 +116,7 @@
         <summary class="card-summary">
           <span class="summary-text">
             <span class="summary-title">Live Stats, Filters &amp; Sort</span>
-            <span id="filters-summary-line" class="summary-sub">Tap to filter or sort the board</span>
+            <span id="filters-summary-line" class="summary-sub">Click to filter or sort the board</span>
           </span>
         </summary>
         <div class="details-body">
@@ -76,10 +141,19 @@
         </p>
         <div class="footer-links">
           <a class="btn btn-ghost" href="https://iic.ccsheriff.org/DetaineeDischarge" target="_blank" rel="noopener noreferrer">
-            Open Official Cook County Discharge Portal
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" y1="14" x2="21" y2="3"></line>
+            </svg>
+            <span>Open Official Cook County Discharge Portal</span>
           </a>
           <a class="btn btn-ghost" href="https://iic.ccsheriff.org/IndividualInCustodyLocator" target="_blank" rel="noopener noreferrer">
-            Inmate Locator
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <span>Inmate Locator</span>
           </a>
         </div>
       </footer>
@@ -159,8 +233,108 @@
 
       <div class="action-bar">
         <button id="btn-stats-copy-report" type="button" class="btn btn-primary full-width">
-          Copy Shift Handoff Report (Signal / WhatsApp / Email)
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span>Copy Shift Handoff Report (Signal / WhatsApp / Email)</span>
         </button>
+      </div>
+    </section>
+
+    <!-- NEARBY BLUETOOTH CHAT TAB -->
+    <section id="panel-nearby" class="tab-panel hidden" role="tabpanel">
+      <div id="mesh-hero-card" class="banner mesh-hero">
+        <div class="mesh-hero-top">
+          <div class="mesh-hero-id">
+            <div class="mesh-icon-badge" aria-hidden="true">
+              <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="banner-title">Nearby Bluetooth Chat</div>
+              <div id="mesh-hero-sub" class="muted-meta">Off by default • Interoperates with Android &amp; iPhone volunteers via Bitchat v2 BLE Mesh</div>
+            </div>
+          </div>
+          <label class="switch-label">
+            <input id="mesh-enabled-toggle" type="checkbox" class="switch-input">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span id="mesh-toggle-text" class="row-title">OFF</span>
+          </label>
+        </div>
+
+        <div id="mesh-status-bar" class="mesh-status-strip">
+          <span id="mesh-handle-pill" class="pill pill-muted">Shift ID: —</span>
+          <span id="mesh-role-pill" class="pill pill-muted">Radio Idle</span>
+          <button id="btn-mesh-share-board" type="button" class="btn btn-ghost hidden">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+              <polyline points="16 6 12 2 8 6"></polyline>
+              <line x1="12" y1="2" x2="12" y2="15"></line>
+            </svg>
+            <span>Relay Public Board to Nearby Phones</span>
+          </button>
+        </div>
+      </div>
+
+      <details id="details-mesh-privacy" class="card-details">
+        <summary class="card-summary">
+          <span class="summary-text">
+            <span class="summary-title">Privacy &amp; Safety Reminder</span>
+            <span class="summary-sub">Ephemeral shift IDs • No accounts or cell signal • Watchlists never broadcast</span>
+          </span>
+        </summary>
+        <div class="details-body">
+          <p class="body-small">
+            Nearby Bluetooth Chat uses the public-domain <strong>Bitchat v2</strong> BLE mesh protocol to connect directly with nearby Android, iPhone, and Windows volunteers waiting outside Division 5 — no phone numbers, accounts, or cell signal required.
+          </p>
+          <p class="muted-meta">
+            Messages are public to nearby Bluetooth listeners within range. Do not share private personal details. Your pinned Watchlist, notes, and search history stay strictly on this PC and are never sent over Bluetooth.
+          </p>
+        </div>
+      </details>
+
+      <div id="mesh-relayed-slot"></div>
+
+      <div id="mesh-active-area" class="stack hidden">
+        <div class="card-panel">
+          <div class="section-toolbar">
+            <span id="mesh-peers-title" class="row-title">Nearby Volunteers (0)</span>
+            <span class="muted-meta">Auto-discovers Bitchat v2 Android / iOS / Windows peers</span>
+          </div>
+          <div id="mesh-peers-list" class="chip-row"></div>
+        </div>
+
+        <div class="card-panel">
+          <div class="row-title">One-Tap Division 5 Check-Ins</div>
+          <div class="chip-row" id="mesh-beacons-row">
+            <button type="button" class="chip beacon-chip" data-beacon="COVERING_DOOR">Covering Div 5 Door</button>
+            <button type="button" class="chip beacon-chip" data-beacon="NEED_BREAK_COVER">Need Break Cover</button>
+            <button type="button" class="chip beacon-chip" data-beacon="HAVE_SUPPLIES">Have Coats / CTA Cards</button>
+            <button type="button" class="chip beacon-chip" data-beacon="IMMINENT_OUTSIDE">Watching Imminent Exits</button>
+          </div>
+        </div>
+
+        <div class="card-panel">
+          <div class="section-toolbar">
+            <span class="row-title">Shift Mesh Chat</span>
+            <button id="btn-mesh-clear" type="button" class="btn btn-link">Clear History</button>
+          </div>
+          <div id="mesh-chat-feed" class="chat-feed"></div>
+          <form id="mesh-chat-form" class="chat-form">
+            <label for="mesh-chat-input" class="sr-only">Send a Nearby Bluetooth message</label>
+            <input id="mesh-chat-input" type="text" maxlength="240" autocomplete="off"
+                   placeholder="Send shift update to nearby volunteers (max 240 chars)...">
+            <button type="submit" class="btn btn-primary">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+              <span>Send</span>
+            </button>
+          </form>
+        </div>
       </div>
     </section>
 
@@ -281,7 +455,7 @@
               <a href="https://iic.ccsheriff.org/DetaineeDischarge" target="_blank" rel="noopener noreferrer">Official CCSO Discharge Portal (iic.ccsheriff.org/DetaineeDischarge)</a>
               <a href="https://iic.ccsheriff.org/IndividualInCustodyLocator" target="_blank" rel="noopener noreferrer">Cook County Individual in Custody Locator</a>
               <a href="https://cookcountysheriffil.gov/privacy-policy/" target="_blank" rel="noopener noreferrer">Cook County Sheriff's Office Privacy Policy</a>
-              <a href="https://github.com/oyesanyf/CookJailRelease" target="_blank" rel="noopener noreferrer">Project Source Code &amp; Android / iPhone Releases</a>
+              <a href="https://github.com/oyesanyf/CookJailRelease" target="_blank" rel="noopener noreferrer">Project Source Code &amp; Android / iPhone / Windows Releases</a>
             </div>
             <div id="diagnostics-line" class="muted-meta"></div>
           </div>

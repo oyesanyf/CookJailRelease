@@ -68,8 +68,8 @@ jobs:
         working-directory: windows
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $msiPath = (Resolve-Path dist).Path + '\CookCountyReleaseMonitor-v1.3.1-windows-x64.msi'
-          $exeOut = (Resolve-Path dist).Path + '\CookCountyReleaseMonitor-v1.3.1-windows-x64.exe'
+          $msiPath = (Resolve-Path dist).Path + '\CookCountyReleaseMonitor-v1.3.2-windows-x64.msi'
+          $exeOut = (Resolve-Path dist).Path + '\CookCountyReleaseMonitor-v1.3.2-windows-x64.exe'
           Copy-Item target\release\cook-jail-release-windows.exe $exeOut -Force
 
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" build -arch x64 -o $msiPath installer\CookCountyReleaseMonitor.wxs
@@ -99,8 +99,8 @@ jobs:
           $msiHash = (Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $exeHash = (Get-FileHash $exeOut -Algorithm SHA256).Hash.ToLowerInvariant()
           $sums = @(
-            "$msiHash  CookCountyReleaseMonitor-v1.3.1-windows-x64.msi",
-            "$exeHash  CookCountyReleaseMonitor-v1.3.1-windows-x64.exe"
+            "$msiHash  CookCountyReleaseMonitor-v1.3.2-windows-x64.msi",
+            "$exeHash  CookCountyReleaseMonitor-v1.3.2-windows-x64.exe"
           ) -join "`n"
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS-windows.txt'), $sums + "`n", (New-Object System.Text.UTF8Encoding($false)))
           Get-Content dist\SHA256SUMS-windows.txt
@@ -110,8 +110,8 @@ jobs:
         with:
           name: windows-msi-and-exe
           path: |
-            windows/dist/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi
-            windows/dist/CookCountyReleaseMonitor-v1.3.1-windows-x64.exe
+            windows/dist/CookCountyReleaseMonitor-v1.3.2-windows-x64.msi
+            windows/dist/CookCountyReleaseMonitor-v1.3.2-windows-x64.exe
             windows/dist/SHA256SUMS-windows.txt
           retention-days: 30
 
@@ -121,12 +121,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $msi = 'windows/dist/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi'
-          $exe = 'windows/dist/CookCountyReleaseMonitor-v1.3.1-windows-x64.exe'
+          $msi = 'windows/dist/CookCountyReleaseMonitor-v1.3.2-windows-x64.msi'
+          $exe = 'windows/dist/CookCountyReleaseMonitor-v1.3.2-windows-x64.exe'
           $sums = 'windows/dist/SHA256SUMS-windows.txt'
           gh release upload v1.3.0 $msi $exe $sums --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ErrorActionPreference = 'Continue'
           gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.0-windows-x64.msi -y 2>$null
           gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.0-windows-x64.exe -y 2>$null
+          gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.1-windows-x64.msi -y 2>$null
+          gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.1-windows-x64.exe -y 2>$null
           $global:LASTEXITCODE = 0

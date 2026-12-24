@@ -8,7 +8,7 @@
 >
 > - **Android Update (Signed APK, 1.90 MB):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk
 > - **iPhone Update (`.ipa`, 910 KB via Sideloadly / AltStore):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa
-> - **Windows Desktop & Service Installer (`.msi`, x64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi
+> - **Windows Desktop & Service Installer (`.msi`, x64):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.2-windows-x64.msi
 > - **All `v1.3.0` Packages & Release Notes (APK, Play Store AAB, IPA, Windows MSI/EXE, SHA256SUMS):** https://github.com/oyesanyf/CookJailRelease/releases/tag/v1.3.0
 
 An independent, privacy-first **Android, iPhone (iOS), and Windows** application built for Chicago community support volunteers and family members waiting outside the Cook County Department of Corrections (Division 5, 2700 S. California Ave).
@@ -98,13 +98,13 @@ To let anyone on iPhone install with a simple link (no computer, no 7-day limit)
 
 Works on **Windows 10 and Windows 11 (64-bit / x64)** with **zero runtime dependencies** (built natively in Rust — no .NET, Java, or Python required).
 
-- **Windows Installer + Background Service (`v1.3.1` `.msi`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.msi
-- **Portable No-Install Executable (`v1.3.1` `.exe`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.1-windows-x64.exe
+- **Windows Installer + Background Service (`v1.3.2` `.msi`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.2-windows-x64.msi
+- **Portable No-Install Executable (`v1.3.2` `.exe`):** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.2-windows-x64.exe
 - **Windows SHA-256 Checksums:** https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/SHA256SUMS-windows.txt
 
 ### Step-by-Step Windows Install
 
-1. **Download `CookCountyReleaseMonitor-v1.3.1-windows-x64.msi`** from the link above.
+1. **Download `CookCountyReleaseMonitor-v1.3.2-windows-x64.msi`** from the link above.
 2. **Double-click the `.msi` file** and approve the Windows Installer prompt.
    - *(Because this is an independent, community-built open-source release without a paid commercial Authenticode certificate yet, Windows Defender SmartScreen may show "Windows protected your PC" — click **More info** → **Run anyway**. Note: Windows 11 PCs with **Smart App Control** turned **On** block all unsigned executables unless built/signed with a trusted code-signing certificate.)*
 3. **Automatic Windows Service Setup:** The installer automatically:
@@ -183,8 +183,8 @@ See the **Download & Install on iPhone (iOS `.ipa`)** section above for step-by-
 
 A native **Rust** Windows Service + Desktop App + WiX v5 `.msi` installer lives under [`windows/`](windows/) with full feature parity to the mobile apps:
 
-- **Core Rust Service & Scraper (`windows/src/`):** Semaphore-bounded (`Semaphore(4)`) concurrent `reqwest` (`rustls-tls`) + `scraper` CCSO `MvcGrid` parser with fail-closed `https://*.ccsheriff.org` iframe validation, cross-sectional & 72-hour longitudinal analytics (mean/median/IQR/SD, 95% Student-$t$ CI, Volunteer Break Window Advisor & Guarded Break Timer), atomic local JSON persistence, Shift Handoff Report generator, and native `windows-service` SCM integration (`CookJailReleaseService`).
-- **Loopback Web Dashboard (`windows/ui/`):** Single-binary embedded UI served strictly on `127.0.0.1:47390` with Modern Web Guidance collapsible `<details>` accordions, `light-dark()` + `prefers-color-scheme` dark mode, zero `innerHTML` DOM construction, strict CSP, and Fetch Metadata (`Sec-Fetch-Site`) CSRF protection.
+- **Core Rust Service, Scraper & Native WinRT BLE Mesh (`windows/src/`):** Semaphore-bounded (`Semaphore(4)`) concurrent `reqwest` (`rustls-tls`) + `scraper` CCSO `MvcGrid` parser with fail-closed `https://*.ccsheriff.org` iframe validation, cross-sectional & 72-hour longitudinal analytics (mean/median/IQR/SD, 95% Student-$t$ CI, Volunteer Break Window Advisor & Guarded Break Timer), clean-room **Bitchat v2 BLE Mesh** (`mesh.rs` + native WinRT `ble_windows.rs` Central & Peripheral transport for Android ↔ iPhone ↔ Windows shift chat, automatic break announcements, and offline board relay), atomic local JSON persistence, Shift Handoff Report generator, and native `windows-service` SCM integration (`CookJailReleaseService`).
+- **Loopback Web Dashboard (`windows/ui/`):** Single-binary embedded 4-tab UI (**Queue**, **Stats & Break**, **Nearby**, **Shift & Service**) served strictly on `127.0.0.1:47390` with embedded `/favicon.ico`, `/icon-32.png`, `/icon-192.png`, and `/manifest.webmanifest` (for native Edge/Chrome `--app=` window titlebar & taskbar icons), Modern Web Guidance collapsible `<details>` accordions, `light-dark()` + `prefers-color-scheme` dark mode, zero `innerHTML` DOM construction, strict CSP, and Fetch Metadata (`Sec-Fetch-Site`) CSRF protection.
 - **WiX v5 MSI Installer (`windows/installer/CookCountyReleaseMonitor.wxs`):** Per-machine installer configuring `ServiceInstall`/`ServiceControl` for `CookJailReleaseService`, Start Menu & Desktop shortcuts, and CI-verified zero `<Environment>` / `PATH` mutations.
 
 ```powershell

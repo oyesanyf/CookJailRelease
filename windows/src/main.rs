@@ -1,4 +1,6 @@
 mod analytics;
+mod ble_windows;
+mod mesh;
 mod models;
 mod parser;
 mod report;
@@ -151,7 +153,7 @@ fn main() {
 mod tests {
     use super::*;
     use crate::analytics::QueueAnalyticsEngine;
-    use crate::models::{BreakWindowStatus, DischargeCategory};
+    use crate::models::{BreakWindowStatus, DischargeCategory, QueueSnapshot};
     use crate::parser::{
         build_records, extract_embedded_discharge_iframe_url, is_allowed_iframe_target,
         parse_board_page, parse_intake_cohort, OFFICIAL_PORTAL_URL,
@@ -458,6 +460,32 @@ mod tests {
         let after_del: serde_json::Value = serde_json::from_str(&after_del_txt).unwrap();
         assert_eq!(after_del["watchlist"].as_array().unwrap().len(), 0);
 
+        // Verify app icons and web manifest serve cleanly (fixes Edge/Chrome --app titlebar icon)
+        let ico_resp = client
+            .get(format!("http://127.0.0.1:{api_port}/favicon.ico"))
+            .send()
+            .await
+            .unwrap();
+        assert!(ico_resp.status().is_success());
+        assert_eq!(ico_resp.headers().get("content-type").unwrap(), "image/x-icon");
+
+        let png_resp = client
+            .get(format!("http://127.0.0.1:{api_port}/icon-192.png"))
+            .send()
+            .await
+            .unwrap();
+        assert!(png_resp.status().is_success());
+        assert_eq!(png_resp.headers().get("content-type").unwrap(), "image/png");
+
+        let manifest_resp = client
+            .get(format!("http://127.0.0.1:{api_port}/manifest.webmanifest"))
+            .send()
+            .await
+            .unwrap();
+        assert!(manifest_resp.status().is_success());
+        let manifest_txt = manifest_resp.text().await.unwrap();
+        assert!(manifest_txt.contains("/icon-192.png"));
+
         // Verify cross-site POST mutation is rejected with 403
         let cross_site = client
             .post(format!("http://127.0.0.1:{api_port}/api/refresh"))
@@ -468,5 +496,111 @@ mod tests {
         assert_eq!(cross_site.status().as_u16(), 403);
 
         let _ = std::fs::remove_dir_all(tmp_dir);
+    }
+
+    #[test]
+    fn bitchat_packet_codec_round_trip_compression_dedup_and_fragmentation() {
+        use crate::mesh::{
+            decode_packet, encode_packet, split_into_frames, BitchatPacket,
+            MeshFragmentReassembler, MeshPacketDeduplicator, DEFAULT_TTL, PROTOCOL_VERSION,
+            TYPE_MESSAGE,
+        };
+
+        let sender = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        let payload = "Cook County Division 5 shift relay message repeated ".repeat(12);
+        let pkt = BitchatPacket {
+            version: PROTOCOL_VERSION,
+            msg_type: TYPE_MESSAGE,
+            ttl: DEFAULT_TTL,
+            timestamp_ms: 1_798_084_000_000,
+            sender_id: sender,
+            recipient_id: None,
+            payload: payload.as_bytes().to_vec(),
+            signature: None,
+            is_compressed: false,
+        };
+
+        // Compress + round-trip
+        let wire = encode_packet(&pkt, true).unwrap();
+        let decoded = decode_packet(&wire).unwrap();
+        assert!(decoded.is_compressed);
+        assert_eq!(decoded.payload, pkt.payload);
+        assert_eq!(decoded.sender_id, sender);
+
+        // Dedup key is invariant across TTL decrements
+        let relayed = pkt.with_decremented_ttl().unwrap();
+        assert_eq!(pkt.dedup_key(), relayed.dedup_key());
+        let mut dedup = MeshPacketDeduplicator::new(16);
+        assert!(dedup.mark_if_new(&pkt.dedup_key()));
+        assert!(!dedup.mark_if_new(&relayed.dedup_key()));
+
+        // MTU fragmentation + reassembly
+        let frames = split_into_frames(&pkt, 90);
+        assert!(frames.len() >= 2);
+        let mut reassembler = MeshFragmentReassembler::new(8, 30_000);
+        let mut assembled = None;
+        for f in frames {
+            let fp = decode_packet(&f).unwrap();
+            assembled = reassembler.ingest(fp, 1_798_084_000_000);
+        }
+        let final_pkt = assembled.expect("reassembled packet");
+        assert_eq!(final_pkt.payload, pkt.payload);
+    }
+
+    #[test]
+    fn bitchat_break_announcements_and_snapshot_privacy_isolation() {
+        use crate::mesh::{
+            break_announcement, split_into_frames, BitchatPacket, MeshQueueSummary,
+            DEFAULT_MAX_FRAME_BYTES, DEFAULT_TTL, PROTOCOL_VERSION, TYPE_MESSAGE,
+        };
+
+        let started = break_announcement::started(20, Some("11:45 PM"));
+        let returned = break_announcement::returned();
+        let completed = break_announcement::completed(20);
+        let interrupted = break_announcement::interrupted(2);
+        assert!(started.contains("20-min break") && started.contains("11:45 PM"));
+        assert!(interrupted.contains("2 imminent releases"));
+
+        for text in [&started, &returned, &completed, &interrupted] {
+            let pkt = BitchatPacket {
+                version: PROTOCOL_VERSION,
+                msg_type: TYPE_MESSAGE,
+                ttl: DEFAULT_TTL,
+                timestamp_ms: 1_798_084_100_000,
+                sender_id: [1, 2, 3, 4, 5, 6, 7, 8],
+                recipient_id: None,
+                payload: text.as_bytes().to_vec(),
+                signature: None,
+                is_compressed: false,
+            };
+            assert_eq!(split_into_frames(&pkt, DEFAULT_MAX_FRAME_BYTES).len(), 1);
+        }
+
+        // Public snapshot relay must never include watchlist fields
+        let html = sample_four_column_html(1, 1);
+        let records = build_records(parse_board_page(&html, 1).rows, 1_798_084_100_000);
+        let res = QueueAnalyticsEngine::default().record_and_compute(
+            &records,
+            &HashMap::new(),
+            1_798_084_100_000,
+            &[],
+        );
+        let snap = QueueSnapshot {
+            records,
+            statistics: res.statistics,
+            official_board_timestamp: Some("Tuesday, December 22, 2026 4:10 PM".to_string()),
+            fetched_at_ms: 1_798_084_100_000,
+            total_pages_fetched: 1,
+            sync_duration_ms: 100,
+            is_from_offline_cache: false,
+            transitions: Vec::new(),
+        };
+        let wire = MeshQueueSummary::from_public_snapshot(&snap).to_wire_message();
+        assert!(wire.starts_with("[CCRM-SNAP-v1]"));
+        assert!(!wire.to_lowercase().contains("watchlist"));
+        let decoded = MeshQueueSummary::decode_wire_message(&wire, "Div5-AB12", 1).unwrap();
+        assert_eq!(decoded.imminent_count, 1);
+        assert_eq!(decoded.active_processing_count, 1);
+        assert_eq!(decoded.no_go_hold_count, 1);
     }
 }
