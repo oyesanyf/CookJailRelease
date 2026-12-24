@@ -6,10 +6,10 @@
 >
 > | Platform | Current Version | Click to Install | Notes |
 > | :--- | :--- | :--- | :--- |
-> | **Android** (8.0+) | **`v1.3.0`** (Signed APK) | **[Install Here — Android (`.apk`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)** | Cryptographically signed; installs or updates in place (keeps watchlist) |
-> | **iPhone / iPad** (iOS 16+) | **`v1.3.0`** (`arm64` IPA) | **[Install Here — iPhone (`.ipa`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** | Install free via [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) |
-> | **Windows** (10 / 11 x64) | **`v1.3.5`** (MSI + Service) | **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat + fast install; unsigned (*More info -> Run anyway*) |
-> | **macOS** (13+ Apple Silicon & Intel) | **`v1.3.0`** (Universal DMG) | **[Install Here — macOS (`.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** | Native SwiftUI + 2-way Bluetooth chat; unsigned (*Right-click -> Open*) |
+> | **Android** (8.0+) | **`v1.3.6`** (Signed APK) | **[Install Here — Android (`.apk`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6.apk)** | Cryptographically signed; installs or updates in place (keeps watchlist) |
+> | **iPhone / iPad** (iOS 16+) | **`v1.3.6`** (`arm64` IPA) | **[Install Here — iPhone (`.ipa`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-unsigned.ipa)** | Install free via [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) |
+> | **Windows** (10 / 11 x64) | **`v1.3.6`** (MSI + Service) | **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat + fast install; unsigned (*More info -> Run anyway*) |
+> | **macOS** (13+ Apple Silicon & Intel) | **`v1.3.6`** (Universal DMG) | **[Install Here — macOS (`.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-macOS.dmg)** | Native SwiftUI + 2-way Bluetooth chat; unsigned (*Right-click -> Open*) |
 >
 > **Current Release Page:** [https://github.com/oyesanyf/CookJailRelease/releases/latest](https://github.com/oyesanyf/CookJailRelease/releases/latest)
 >
@@ -21,11 +21,11 @@ An independent, privacy-first **Android, iPhone (iOS), Windows, and macOS** appl
 
 ---
 
-## Download & Install on Android (Signed APK — `v1.3.0`)
+## Download & Install on Android (Signed APK — `v1.3.6`)
 
 Works on any Android phone running **Android 8.0 or newer** (no Google Play Store required). The APK is **cryptographically signed** with our release key (`SHA-256: 5afc22f3...a9`), so it installs directly and updates smoothly over older versions.
 
-1. **Tap to download:** **[Install Here — Android (`CookCountyReleaseMonitor-v1.3.0.apk`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)**
+1. **Tap to download:** **[Install Here — Android (`CookCountyReleaseMonitor-v1.3.6.apk`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6.apk)**
 2. **Open the downloaded file** from your browser's download notification or your phone's **Files / Downloads** app.
 3. **Allow installation from your browser / Files app** (first time only):
    - If Android shows *"For your security, your phone currently isn't allowed to install unknown apps from this source"*, tap **Settings** → toggle **Allow from this source** ON → tap **Back**.
@@ -39,21 +39,21 @@ Works on any Android phone running **Android 8.0 or newer** (no Google Play Stor
 
 ---
 
-## Download & Install on iPhone (iOS `.ipa` — `v1.3.0`)
+## Download & Install on iPhone (iOS `.ipa` — `v1.3.6`)
 
 Works on any iPhone or iPad running **iOS 16.0 or newer**.
 
-- **Direct Download:** **[Install Here — iPhone (`CookCountyReleaseMonitor-v1.3.0-unsigned.ipa`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)**
+- **Direct Download:** **[Install Here — iPhone (`CookCountyReleaseMonitor-v1.3.6-unsigned.ipa`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-unsigned.ipa)**
 
 > **Signing Note for iPhone:** Unlike Android `.apk` files, iOS does not allow installing a `.ipa` directly from Safari until published on Apple TestFlight / App Store. You can install it for free from any **Windows PC or Mac** using your free Apple ID below.
 
 ### Option 1 (Easiest — Windows or Mac): Install with Sideloadly (Free)
 
-1. Download **[CookCountyReleaseMonitor-v1.3.0-unsigned.ipa](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** onto your Windows PC or Mac.
+1. Download **[CookCountyReleaseMonitor-v1.3.6-unsigned.ipa](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-unsigned.ipa)** onto your Windows PC or Mac.
 2. Install **[Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) — or **[AltStore](https://altstore.io/)** for automatic Wi-Fi refresh.
    - *(On Windows, install Apple's non-Microsoft-Store iTunes & iCloud installers linked on the Sideloadly page if not already installed.)*
 3. Plug your iPhone into your computer via USB, unlock it, and tap **Trust This Computer**.
-4. Drag `CookCountyReleaseMonitor-v1.3.0-unsigned.ipa` into Sideloadly, enter your free **Apple ID**, and click **Start**.
+4. Drag `CookCountyReleaseMonitor-v1.3.6-unsigned.ipa` into Sideloadly, enter your free **Apple ID**, and click **Start**.
 5. **First time only on your iPhone:**
    - Enable **Developer Mode** (*Settings → Privacy & Security → Developer Mode* → ON → restart).
    - Trust your Apple ID (*Settings → General → VPN & Device Management* → tap your Apple ID → **Trust**).
@@ -73,15 +73,15 @@ Select the **CookJailRelease** target → **Signing & Capabilities** → **Autom
 
 ---
 
-## Download & Install on Windows (`.msi` Installer + Windows Service — `v1.3.5`)
+## Download & Install on Windows (`.msi` Installer + Windows Service — `v1.3.6`)
 
 Works on **Windows 10 and Windows 11 (64-bit / x64)** with **zero runtime dependencies** (built natively in Rust — no .NET, Java, or Python required).
 
-- **Direct Download:** **[Install Here — Windows (`CookCountyReleaseMonitor-v1.3.5-windows-x64.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)**
+- **Direct Download:** **[Install Here — Windows (`CookCountyReleaseMonitor-v1.3.6-windows-x64.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-windows-x64.msi)**
 
 ### Step-by-Step Windows Install
 
-1. Click **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.5-windows-x64.msi)** to download.
+1. Click **[Install Here — Windows (`.msi`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-windows-x64.msi)** to download.
 2. Double-click the `.msi` file and approve the Windows Installer prompt.
    - **Unsigned-app caution:** Because this is a free, open-source community release without a paid commercial Authenticode certificate yet, Windows Defender SmartScreen may warn *"Windows protected your PC"*. It is **not** a virus — click **More info** → **Run anyway**. *(Note: Windows 11 PCs with **Smart App Control** set to **On** block unsigned apps until signed with a commercial cert.)*
 3. **Automatic Windows Service Setup:** Installs `cook-jail-release-windows.exe` to `C:\Program Files\Cook County Release Monitor\`, registers and starts **`CookJailReleaseService`** (`Startup: Automatic`, loopback-only `http://127.0.0.1:47390`, never modifies `PATH`), and creates **Desktop** and **Start Menu** shortcuts.
@@ -96,16 +96,16 @@ Stop-Service CookJailReleaseService
 
 ---
 
-## Download & Install on macOS (Universal `.dmg` — `v1.3.0`)
+## Download & Install on macOS (Universal `.dmg` — `v1.3.6`)
 
 Works natively on **macOS 13 (Ventura) or newer** on both **Apple Silicon (M1/M2/M3/M4)** and **Intel Macs** (Universal binary) with native **CoreBluetooth 2-Way Nearby Shift Chat**, Apple `Charts`, full-height `WKWebView` Official Portal viewer, and local Mac notifications.
 
-- **Direct Download:** **[Install Here — macOS (`CookCountyReleaseMonitor-v1.3.0-macOS.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)**
+- **Direct Download:** **[Install Here — macOS (`CookCountyReleaseMonitor-v1.3.6-macOS.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-macOS.dmg)**
 
 ### Step-by-Step macOS Install
 
-1. Click **[Install Here — macOS (`.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** to download.
-2. Double-click `CookCountyReleaseMonitor-v1.3.0-macOS.dmg` and drag **Cook County Release Monitor** into the **Applications** folder.
+1. Click **[Install Here — macOS (`.dmg`)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.6-macOS.dmg)** to download.
+2. Double-click `CookCountyReleaseMonitor-v1.3.6-macOS.dmg` and drag **Cook County Release Monitor** into the **Applications** folder.
 3. **First launch (unsigned Gatekeeper note):** Because this free community release is not notarized with a paid Apple Developer ID yet, macOS may say it *"cannot be opened because the developer cannot be verified"* — it is **not** a virus:
    - Open your **Applications** folder, **Right-click (or Control-click)** **Cook County Release Monitor**, and choose **Open** → click **Open** (or go to **System Settings → Privacy & Security → Open Anyway**).
 4. **Enable Nearby Bluetooth Chat (Optional):** Open the **Nearby** tab, toggle **Nearby Bluetooth Chat** ON, and click **Allow** when macOS asks for Bluetooth access to chat with nearby Android, iPhone, Windows, and Mac volunteers.

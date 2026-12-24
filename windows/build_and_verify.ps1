@@ -31,8 +31,8 @@ if (-not (Test-Path $exeBuilt)) { throw "Missing built executable: $exeBuilt" }
 
 $distDir = Join-Path $winDir 'dist'
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
-$exeDist = Join-Path $distDir 'CookCountyReleaseMonitor-v1.3.5-windows-x64.exe'
-$msiDist = Join-Path $distDir 'CookCountyReleaseMonitor-v1.3.5-windows-x64.msi'
+$exeDist = Join-Path $distDir 'CookCountyReleaseMonitor-v1.3.6-windows-x64.exe'
+$msiDist = Join-Path $distDir 'CookCountyReleaseMonitor-v1.3.6-windows-x64.msi'
 Copy-Item $exeBuilt $exeDist -Force
 
 Write-Host '=== 3. WiX v5 MSI Build ==='
@@ -65,7 +65,7 @@ Write-Host 'MSI Zero-Touch PATH invariant VERIFIED (0 Environment entries).'
 
 $msiHash = (Get-FileHash $msiDist -Algorithm SHA256).Hash.ToLowerInvariant()
 $exeHash = (Get-FileHash $exeDist -Algorithm SHA256).Hash.ToLowerInvariant()
-$sums = "$msiHash  CookCountyReleaseMonitor-v1.3.5-windows-x64.msi`n$exeHash  CookCountyReleaseMonitor-v1.3.5-windows-x64.exe`n"
+$sums = "$msiHash  CookCountyReleaseMonitor-v1.3.6-windows-x64.msi`n$exeHash  CookCountyReleaseMonitor-v1.3.6-windows-x64.exe`n"
 [System.IO.File]::WriteAllText((Join-Path $distDir 'SHA256SUMS-windows.txt'), $sums, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "MSI: $msiDist ($((Get-Item $msiDist).Length) bytes, SHA-256: $msiHash)"
 Write-Host "EXE: $exeDist ($((Get-Item $exeDist).Length) bytes, SHA-256: $exeHash)"

@@ -17,12 +17,12 @@ use std::time::Duration;
 /// proxies /api/mesh/* calls cleanly over 127.0.0.1.
 pub const DEFAULT_BLE_BRIDGE_PORT: u16 = 47391;
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BridgeHealthResponse {
     ok: bool,
-    mode: &'static str,
-    version: &'static str,
+    mode: String,
+    version: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -56,6 +56,12 @@ struct BroadcastBoardPayload {
     force: bool,
 }
 
+#[derive(Clone)]
+struct BridgeState {
+    mesh: Arc<MeshController>,
+    shutdown_tx: Option<tokio::sync::watch::Sender<bool>>,
+}
+
 async fn loopback_csrf_guard(req: Request<axum::body::Body>, next: Next) -> Response {
     if !matches!(*req.method(), Method::GET | Method::HEAD) {
         if let Some(site) = req
@@ -72,6 +78,14 @@ async fn loopback_csrf_guard(req: Request<axum::body::Body>, next: Next) -> Resp
 }
 
 pub fn build_bridge_router(mesh: Arc<MeshController>) -> Router {
+    build_bridge_router_with_shutdown(mesh, None)
+}
+
+pub fn build_bridge_router_with_shutdown(
+    mesh: Arc<MeshController>,
+    shutdown_tx: Option<tokio::sync::watch::Sender<bool>>,
+) -> Router {
+    let state = BridgeState { mesh, shutdown_tx };
     Router::new()
         .route("/api/ble/health", get(handle_health))
         .route("/api/ble/state", get(handle_state))
@@ -81,8 +95,9 @@ pub fn build_bridge_router(mesh: Arc<MeshController>) -> Router {
         .route("/api/ble/mute", post(handle_mute))
         .route("/api/ble/clear", post(handle_clear))
         .route("/api/ble/broadcast-board", post(handle_broadcast_board))
+        .route("/api/ble/shutdown", post(handle_shutdown))
         .layer(middleware::from_fn(loopback_csrf_guard))
-        .with_state(mesh)
+        .with_state(state)
 }
 
 pub async fn run_ble_bridge_server(port: u16) -> Result<(), String> {
@@ -93,11 +108,15 @@ pub async fn run_ble_bridge_server(port: u16) -> Result<(), String> {
 
     let mesh = MeshController::new();
     let mesh_shutdown = Arc::clone(&mesh);
-    let app = build_bridge_router(mesh);
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let app = build_bridge_router_with_shutdown(mesh, Some(shutdown_tx));
 
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = shutdown_rx.changed() => {}
+            }
             mesh_shutdown.stop_mesh();
         })
         .await
@@ -107,86 +126,123 @@ pub async fn run_ble_bridge_server(port: u16) -> Result<(), String> {
 async fn handle_health() -> Json<BridgeHealthResponse> {
     Json(BridgeHealthResponse {
         ok: true,
-        mode: "user-session-ble-bridge",
-        version: env!("CARGO_PKG_VERSION"),
+        mode: "user-session-ble-bridge".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }
 
-async fn handle_state(State(mesh): State<Arc<MeshController>>) -> Json<MeshUiSnapshot> {
-    Json(mesh.ui_snapshot())
+async fn handle_state(State(st): State<BridgeState>) -> Json<MeshUiSnapshot> {
+    Json(st.mesh.ui_snapshot())
 }
 
 async fn handle_toggle(
-    State(mesh): State<Arc<MeshController>>,
+    State(st): State<BridgeState>,
     Json(req): Json<TogglePayload>,
 ) -> Json<MeshUiSnapshot> {
     if req.enabled {
-        mesh.start_mesh();
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        st.mesh.start_mesh();
+        tokio::time::sleep(Duration::from_millis(650)).await;
     } else {
-        mesh.stop_mesh();
+        st.mesh.stop_mesh();
     }
-    Json(mesh.ui_snapshot())
+    Json(st.mesh.ui_snapshot())
 }
 
 async fn handle_message(
-    State(mesh): State<Arc<MeshController>>,
+    State(st): State<BridgeState>,
     Json(req): Json<MessagePayload>,
 ) -> Json<MeshUiSnapshot> {
-    let _ = mesh.send_shift_message(&req.text);
-    Json(mesh.ui_snapshot())
+    let _ = st.mesh.send_shift_message(&req.text);
+    Json(st.mesh.ui_snapshot())
 }
 
 async fn handle_beacon(
-    State(mesh): State<Arc<MeshController>>,
+    State(st): State<BridgeState>,
     Json(req): Json<BeaconPayload>,
 ) -> Json<MeshUiSnapshot> {
     if let Some(wire) = beacon_wire_text(&req.beacon) {
-        let _ = mesh.send_shift_message(wire);
+        let _ = st.mesh.send_shift_message(wire);
     }
-    Json(mesh.ui_snapshot())
+    Json(st.mesh.ui_snapshot())
 }
 
 async fn handle_mute(
-    State(mesh): State<Arc<MeshController>>,
+    State(st): State<BridgeState>,
     Json(req): Json<MutePayload>,
 ) -> Json<MeshUiSnapshot> {
-    mesh.toggle_mute_peer(&req.peer_id_hex);
-    Json(mesh.ui_snapshot())
+    st.mesh.toggle_mute_peer(&req.peer_id_hex);
+    Json(st.mesh.ui_snapshot())
 }
 
-async fn handle_clear(State(mesh): State<Arc<MeshController>>) -> Json<MeshUiSnapshot> {
-    mesh.clear_local_history();
-    Json(mesh.ui_snapshot())
+async fn handle_clear(State(st): State<BridgeState>) -> Json<MeshUiSnapshot> {
+    st.mesh.clear_local_history();
+    Json(st.mesh.ui_snapshot())
 }
 
 async fn handle_broadcast_board(
-    State(mesh): State<Arc<MeshController>>,
+    State(st): State<BridgeState>,
     Json(req): Json<BroadcastBoardPayload>,
 ) -> Json<MeshUiSnapshot> {
-    let _ = mesh.broadcast_public_board_snapshot(&req.snapshot, req.force);
-    Json(mesh.ui_snapshot())
+    let _ = st.mesh.broadcast_public_board_snapshot(&req.snapshot, req.force);
+    Json(st.mesh.ui_snapshot())
 }
 
-/// Probes whether the User-Session BLE Companion Bridge is already listening on loopback.
-pub async fn probe_ble_bridge(port: u16) -> bool {
+async fn handle_shutdown(State(st): State<BridgeState>) -> StatusCode {
+    st.mesh.stop_mesh();
+    if let Some(tx) = &st.shutdown_tx {
+        let _ = tx.send(true);
+    }
+    StatusCode::OK
+}
+
+/// Probes the User-Session BLE Companion Bridge on loopback and returns its reported version.
+pub async fn probe_ble_bridge_version(port: u16) -> Option<String> {
     let url = format!("http://127.0.0.1:{port}/api/ble/health");
-    let Ok(client) = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_millis(300))
         .timeout(Duration::from_millis(400))
         .build()
-    else {
-        return false;
-    };
-    matches!(client.get(url).send().await, Ok(r) if r.status().is_success())
+        .ok()?;
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.bytes().await.ok()?;
+    let health = serde_json::from_slice::<BridgeHealthResponse>(&body).ok()?;
+    if health.ok {
+        Some(health.version)
+    } else {
+        None
+    }
 }
 
-/// Ensures the hidden User-Session BLE Companion Bridge is running in the logged-in user's session
-/// so CookJailReleaseService (Session 0) can drive native WinRT Bluetooth cleanly.
+/// Ensures the hidden User-Session BLE Companion Bridge matching the current version is running
+/// in the logged-in user's session. If an older bridge from a previous MSI install is still running,
+/// gracefully shuts it down first so its GattServiceProvider is released cleanly before relaunch.
 pub async fn ensure_ble_bridge_running(port: u16) {
-    if probe_ble_bridge(port).await {
-        return;
+    if let Some(running_version) = probe_ble_bridge_version(port).await {
+        if running_version == env!("CARGO_PKG_VERSION") {
+            return;
+        }
+        // Gracefully retire older bridge so it releases WinRT GattServiceProvider & port 47391
+        if let Ok(client) = reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(300))
+            .timeout(Duration::from_millis(800))
+            .build()
+        {
+            let _ = client
+                .post(format!("http://127.0.0.1:{port}/api/ble/shutdown"))
+                .send()
+                .await;
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if probe_ble_bridge_version(port).await.is_none() {
+                    break;
+                }
+            }
+        }
     }
+
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -199,9 +255,9 @@ pub async fn ensure_ble_bridge_running(port: u16) {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     if cmd.spawn().is_ok() {
-        for _ in 0..4 {
+        for _ in 0..6 {
             tokio::time::sleep(Duration::from_millis(150)).await;
-            if probe_ble_bridge(port).await {
+            if probe_ble_bridge_version(port).await.is_some() {
                 break;
             }
         }
@@ -226,7 +282,7 @@ impl BleBridgeClient {
     pub fn with_base_url(base_url: String) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_millis(300))
-            .timeout(Duration::from_millis(900))
+            .timeout(Duration::from_millis(2500))
             .build()
             .expect("loopback ble bridge client");
         Self { base_url, http }
@@ -301,7 +357,11 @@ impl BleBridgeClient {
         Self::parse_snapshot(resp).await
     }
 
-    pub async fn broadcast_board(&self, snapshot: &QueueSnapshot, force: bool) -> Option<MeshUiSnapshot> {
+    pub async fn broadcast_board(
+        &self,
+        snapshot: &QueueSnapshot,
+        force: bool,
+    ) -> Option<MeshUiSnapshot> {
         self.post_json(
             "/api/ble/broadcast-board",
             &BroadcastBoardPayload {

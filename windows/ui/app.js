@@ -1025,7 +1025,7 @@ function renderNearbyTab(data) {
         "span",
         "muted-meta",
         active
-          ? "Scanning for nearby Android, iPhone, and Windows volunteers running Nearby Bluetooth Chat..."
+          ? "Waiting for nearby Android, iPhone, Windows, or Mac volunteers to link (~30–100 ft). Messages deliver once at least 1 volunteer links."
           : "Turn Nearby Bluetooth Chat ON to discover nearby volunteers."
       )
     );

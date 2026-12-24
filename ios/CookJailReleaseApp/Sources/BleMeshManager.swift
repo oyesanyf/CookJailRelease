@@ -48,6 +48,8 @@ final class BleMeshManager: NSObject {
     private var peerCharacteristics: [UUID: CBCharacteristic] = [:]
     private var subscribedCentrals: [UUID: CBCentral] = [:]
     private var pendingNotifyFrames: [Data] = []
+    private var lastConnectFailureMs: [UUID: Int64] = [:]
+    private var serviceDiscoveryRetries: [UUID: Int] = [:]
     private var currentSnapshot: MeshUiSnapshot
 
     var onStateChange: ((MeshUiSnapshot) -> Void)?
@@ -143,6 +145,8 @@ final class BleMeshManager: NSObject {
             self.peerCharacteristics.removeAll()
             self.subscribedCentrals.removeAll()
             self.pendingNotifyFrames.removeAll()
+            self.lastConnectFailureMs.removeAll()
+            self.serviceDiscoveryRetries.removeAll()
             self.peerMap.removeAll()
             self.reassembler.clear()
 
@@ -354,6 +358,13 @@ final class BleMeshManager: NSObject {
 
             let senderHandle = peerMap[packet.senderIdHex]?.handle
                 ?? BitchatWireSpec.defaultEphemeralHandle(senderId: packet.senderId)
+            peerMap[packet.senderIdHex] = MeshPeer(
+                peerIdHex: packet.senderIdHex,
+                handle: senderHandle,
+                rssi: rssi,
+                lastSeenMs: nowMs
+            )
+            publishPeersLocked()
             let hops = max(1, BitchatWireSpec.defaultTtl - packet.ttl)
 
             if let relayedSummary = MeshQueueSummary.decodeWireMessage(
@@ -429,6 +440,14 @@ extension BleMeshManager: CBCentralManagerDelegate {
         guard isRunning else { return }
         switch central.state {
         case .poweredOn:
+            // Adopt peripherals already connected at the OS level (upstream bitchat pattern)
+            let existing = central.retrieveConnectedPeripherals(withServices: [serviceUUID])
+            for peripheral in existing where discoveredPeripherals[peripheral.identifier] == nil &&
+                discoveredPeripherals.count < Self.maxConnectedPeripherals {
+                discoveredPeripherals[peripheral.identifier] = peripheral
+                peripheral.delegate = self
+                central.connect(peripheral, options: nil)
+            }
             central.scanForPeripherals(
                 withServices: [serviceUUID],
                 options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
@@ -470,6 +489,10 @@ extension BleMeshManager: CBCentralManagerDelegate {
         guard isRunning else { return }
         if discoveredPeripherals[peripheral.identifier] != nil { return }
         if discoveredPeripherals.count >= Self.maxConnectedPeripherals { return }
+        let nowMs = Self.nowEpochMs()
+        if let lastFail = lastConnectFailureMs[peripheral.identifier], nowMs - lastFail < 5_000 {
+            return
+        }
         discoveredPeripherals[peripheral.identifier] = peripheral
         peripheral.delegate = self
         central.connect(peripheral, options: nil)
@@ -477,6 +500,8 @@ extension BleMeshManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard isRunning else { return }
+        lastConnectFailureMs.removeValue(forKey: peripheral.identifier)
+        serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
         peripheral.delegate = self
         peripheral.discoverServices([serviceUUID])
     }
@@ -486,8 +511,10 @@ extension BleMeshManager: CBCentralManagerDelegate {
         didFailToConnect peripheral: CBPeripheral,
         error: Error?
     ) {
+        lastConnectFailureMs[peripheral.identifier] = Self.nowEpochMs()
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
+        serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
         publishLinkCountsLocked()
     }
 
@@ -496,8 +523,12 @@ extension BleMeshManager: CBCentralManagerDelegate {
         didDisconnectPeripheral peripheral: CBPeripheral,
         error: Error?
     ) {
+        if error != nil {
+            lastConnectFailureMs[peripheral.identifier] = Self.nowEpochMs()
+        }
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
+        serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
         publishLinkCountsLocked()
     }
 }
@@ -506,9 +537,34 @@ extension BleMeshManager: CBCentralManagerDelegate {
 
 extension BleMeshManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard error == nil, let services = peripheral.services else { return }
+        guard isRunning else { return }
+        if error != nil {
+            let attempt = serviceDiscoveryRetries[peripheral.identifier, default: 0] + 1
+            if attempt <= 2 {
+                serviceDiscoveryRetries[peripheral.identifier] = attempt
+                let retryDelay = 0.5 * Double(attempt)
+                bleQueue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
+                    guard let self, self.isRunning, peripheral.state == .connected else { return }
+                    peripheral.discoverServices([self.serviceUUID])
+                }
+            } else {
+                serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
+                centralManager?.cancelPeripheralConnection(peripheral)
+            }
+            return
+        }
+        serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
+        guard let services = peripheral.services else { return }
         for service in services where service.uuid == serviceUUID {
             peripheral.discoverCharacteristics([characteristicUUID], for: service)
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard isRunning else { return }
+        if invalidatedServices.contains(where: { $0.uuid == serviceUUID }) {
+            peerCharacteristics.removeValue(forKey: peripheral.identifier)
+            peripheral.discoverServices([serviceUUID])
         }
     }
 
@@ -606,13 +662,37 @@ extension BleMeshManager: CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
-        for req in requests where req.characteristic.uuid == characteristicUUID {
-            if let data = req.value {
-                handleIncomingFrameLocked(data)
-            }
-        }
+        // Respond immediately before frame decoding (upstream bitchat BLELinkLayer+PeripheralRole pattern)
         if let first = requests.first {
             peripheral.respond(to: first, withResult: .success)
+        }
+        guard isRunning, !requests.isEmpty else { return }
+
+        // Group by central and reassemble multi-request ATT Long Write chunks sorted by byte offset
+        let matching = requests.filter { $0.characteristic.uuid == characteristicUUID }
+        let grouped = Dictionary(grouping: matching, by: { $0.central.identifier })
+        for (_, group) in grouped {
+            let sorted = group.sorted { $0.offset < $1.offset }
+            if sorted.count == 1, let data = sorted[0].value, !data.isEmpty {
+                handleIncomingFrameLocked(data)
+            } else {
+                var assembled = Data()
+                for req in sorted {
+                    guard let chunk = req.value, !chunk.isEmpty else { continue }
+                    if req.offset == assembled.count {
+                        assembled.append(chunk)
+                    } else if req.offset < assembled.count {
+                        let end = req.offset + chunk.count
+                        if end > assembled.count {
+                            assembled.append(contentsOf: [UInt8](repeating: 0, count: end - assembled.count))
+                        }
+                        assembled.replaceSubrange(req.offset..<end, with: chunk)
+                    }
+                }
+                if !assembled.isEmpty {
+                    handleIncomingFrameLocked(assembled)
+                }
+            }
         }
     }
 

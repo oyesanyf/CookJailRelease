@@ -8,7 +8,7 @@
   <Package
     Name="Cook County Release Monitor"
     Manufacturer="Cook County Release Monitor Contributors"
-    Version="1.3.5.0"
+    Version="1.3.6.0"
     UpgradeCode="9A4E82C6-3B2F-4E91-8D41-6C5B9E74F201"
     Scope="perMachine"
     InstallerVersion="500">

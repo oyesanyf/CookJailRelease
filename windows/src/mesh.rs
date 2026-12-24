@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 // Clean-room public-domain Bitchat v2 BLE mesh wire constants (Android <-> iOS <-> Windows interop)
 pub const BITCHAT_SERVICE_UUID_U128: u128 = 0xF47B5E2D_4A9E_4C5A_9B3F_8E1D2C3A4B5C;
@@ -829,6 +830,7 @@ struct MeshInner {
     central_links: usize,
     peripheral_subscribers: usize,
     ads_seen: usize,
+    rx_frames: usize,
     last_diag: Option<String>,
     status_note: Option<String>,
     deduplicator: MeshPacketDeduplicator,
@@ -840,6 +842,7 @@ struct MeshInner {
     last_snapshot_broadcast_ms: i64,
     outbound_tx: Option<tokio::sync::mpsc::Sender<BitchatPacket>>,
     stop_tx: Option<tokio::sync::watch::Sender<bool>>,
+    worker_done: Option<Arc<(Mutex<bool>, Condvar)>>,
 }
 
 pub struct MeshController {
@@ -864,6 +867,7 @@ impl MeshController {
                 central_links: 0,
                 peripheral_subscribers: 0,
                 ads_seen: 0,
+                rx_frames: 0,
                 last_diag: None,
                 status_note: None,
                 deduplicator: MeshPacketDeduplicator::new(512),
@@ -875,12 +879,17 @@ impl MeshController {
                 last_snapshot_broadcast_ms: 0,
                 outbound_tx: None,
                 stop_tx: None,
+                worker_done: None,
             }),
         })
     }
 
     pub fn local_handle(&self) -> &str {
         &self.local_handle
+    }
+
+    pub fn local_peer_id_hex(&self) -> &str {
+        &self.local_peer_id_hex
     }
 
     pub fn is_active(&self) -> bool {
@@ -913,40 +922,75 @@ impl MeshController {
     }
 
     pub fn start_mesh(self: &Arc<Self>) {
-        {
+        // Ensure any prior WinRT worker thread finishes releasing GattServiceProvider first
+        let prev_done = {
             let guard = self.inner.lock().unwrap();
             if guard.transport_state == MeshTransportState::Active {
                 return;
             }
+            guard.worker_done.clone()
+        };
+        if let Some(done) = prev_done {
+            let (lock, cvar) = &*done;
+            if let Ok(g) = lock.lock() {
+                let _ = cvar.wait_timeout_while(g, Duration::from_millis(1500), |finished| !*finished);
+            }
         }
+
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<BitchatPacket>(64);
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
 
         {
             let mut guard = self.inner.lock().unwrap();
             guard.outbound_tx = Some(out_tx);
             guard.stop_tx = Some(stop_tx);
+            guard.worker_done = Some(Arc::clone(&done_signal));
+            guard.ads_seen = 0;
+            guard.rx_frames = 0;
+            guard.last_diag = None;
             guard.status_note = Some("Initializing Windows Bluetooth Low Energy...".to_string());
         }
 
-        crate::ble_windows::spawn_ble_transport(Arc::clone(self), out_rx, stop_rx);
+        crate::ble_windows::spawn_ble_transport(Arc::clone(self), out_rx, stop_rx, done_signal);
     }
 
     pub fn stop_mesh(&self) {
-        let mut guard = self.inner.lock().unwrap();
-        if let Some(stop_tx) = guard.stop_tx.take() {
-            let _ = stop_tx.send(true);
+        let done_wait = {
+            let mut guard = self.inner.lock().unwrap();
+            if let Some(stop_tx) = guard.stop_tx.take() {
+                let _ = stop_tx.send(true);
+            }
+            guard.outbound_tx = None;
+            guard.transport_state = MeshTransportState::Off;
+            guard.peripheral_role_active = false;
+            guard.central_links = 0;
+            guard.peripheral_subscribers = 0;
+            guard.ads_seen = 0;
+            guard.rx_frames = 0;
+            guard.last_diag = None;
+            guard.peers.clear();
+            guard.reassembler.clear();
+            guard.status_note = None;
+            guard.worker_done.take()
+        };
+        if let Some(done) = done_wait {
+            let (lock, cvar) = &*done;
+            if let Ok(g) = lock.lock() {
+                let _ = cvar.wait_timeout_while(g, Duration::from_millis(1500), |finished| !*finished);
+            }
         }
-        guard.outbound_tx = None;
-        guard.transport_state = MeshTransportState::Off;
-        guard.peripheral_role_active = false;
-        guard.central_links = 0;
-        guard.peripheral_subscribers = 0;
-        guard.ads_seen = 0;
-        guard.last_diag = None;
-        guard.peers.clear();
-        guard.reassembler.clear();
-        guard.status_note = None;
+    }
+
+    pub fn set_peripheral_active(&self, active: bool, diag: Option<String>) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.peripheral_role_active = active;
+        if let Some(d) = diag {
+            guard.last_diag = Some(d);
+        }
+        if guard.transport_state == MeshTransportState::Active {
+            self.rebuild_status_note_locked(&mut guard);
+        }
     }
 
     pub fn set_transport_status(
@@ -1002,6 +1046,11 @@ impl MeshController {
         } else {
             "Central BLE"
         };
+        let rx_suffix = if guard.rx_frames > 0 {
+            format!(" • rx={}", guard.rx_frames)
+        } else {
+            String::new()
+        };
         let diag_suffix = guard
             .last_diag
             .as_deref()
@@ -1009,12 +1058,13 @@ impl MeshController {
             .map(|s| format!(" • {s}"))
             .unwrap_or_default();
         guard.status_note = Some(format!(
-            "Active as {} • {} ({} out / {} sub • {} ads{})",
+            "Active as {} • {} ({} out / {} sub • {} ads{}{})",
             self.local_handle,
             mode,
             guard.central_links,
             guard.peripheral_subscribers,
             guard.ads_seen,
+            rx_suffix,
             diag_suffix
         ));
     }
@@ -1186,6 +1236,7 @@ impl MeshController {
             if guard.muted_peers.contains(&sender_hex) {
                 return;
             }
+            guard.rx_frames = guard.rx_frames.saturating_add(1);
 
             match packet.msg_type {
                 TYPE_ANNOUNCE => {
@@ -1217,6 +1268,16 @@ impl MeshController {
                             .get(&sender_hex)
                             .map(|p| p.handle.clone())
                             .unwrap_or_else(|| default_ephemeral_handle(&packet.sender_id));
+                        // Ensure peer is visible in Nearby Volunteers even if a chat message precedes ANNOUNCE
+                        guard.peers.insert(
+                            sender_hex.clone(),
+                            MeshPeer {
+                                peer_id_hex: sender_hex.clone(),
+                                handle: sender_handle.clone(),
+                                rssi,
+                                last_seen_ms: now_ms,
+                            },
+                        );
                         let hops = (DEFAULT_TTL as i32 - packet.ttl as i32).max(1);
 
                         if let Some(summary) =
@@ -1251,6 +1312,10 @@ impl MeshController {
                 _ => {}
             }
 
+            if guard.transport_state == MeshTransportState::Active {
+                self.rebuild_status_note_locked(&mut guard);
+            }
+
             // Controlled multi-hop flood relay
             if let (Some(relayed), Some(tx)) =
                 (packet.with_decremented_ttl(), guard.outbound_tx.clone())
@@ -1264,6 +1329,66 @@ impl MeshController {
         if let Some((tx, relayed)) = relay_out {
             let _ = tx.try_send(relayed);
         }
+    }
+}
+
+/// Extracts the 8-byte Bitchat peerID from a BLE AD Type 0x21 (128-bit Service Data) payload.
+/// Over the air, BLE 128-bit UUIDs are transmitted in little-endian byte order, followed by
+/// the 8-byte ephemeral sender ID (matching permissionlesstech/bitchat-android ScanResponse).
+pub fn extract_service_data_peer_id(section_bytes: &[u8]) -> Option<String> {
+    if section_bytes.len() < 16 + SENDER_ID_LEN {
+        return None;
+    }
+    let expected_uuid_le = BITCHAT_SERVICE_UUID_U128.to_le_bytes();
+    if section_bytes[..16] != expected_uuid_le {
+        return None;
+    }
+    Some(to_hex(&section_bytes[16..16 + SENDER_ID_LEN]))
+}
+
+/// Per-address exponential backoff preventing Windows BLE Unreachable reconnect storms
+/// (mirrors permissionlesstech/bitchat-android MeshConnectionTracker: 5s -> 10s -> 20s -> 30s).
+#[derive(Default)]
+pub struct BleConnectBackoff {
+    entries: HashMap<u64, (u8, Instant)>,
+}
+
+impl BleConnectBackoff {
+    pub fn delay_for_attempts(attempts: u8) -> Duration {
+        if attempts == 0 {
+            return Duration::ZERO;
+        }
+        let shift = (attempts - 1).min(3) as u32;
+        let secs = (5u64 << shift).min(30);
+        Duration::from_secs(secs)
+    }
+
+    pub fn is_allowed(&mut self, addr: u64, now: Instant) -> bool {
+        if let Some(&(attempts, last_fail)) = self.entries.get(&addr) {
+            let elapsed = now.saturating_duration_since(last_fail);
+            if elapsed >= Duration::from_secs(90) {
+                self.entries.remove(&addr);
+                return true;
+            }
+            return elapsed >= Self::delay_for_attempts(attempts);
+        }
+        true
+    }
+
+    pub fn record_failure(&mut self, addr: u64, now: Instant) {
+        let next = match self.entries.get(&addr) {
+            Some(&(attempts, last_fail))
+                if now.saturating_duration_since(last_fail) < Duration::from_secs(90) =>
+            {
+                attempts.saturating_add(1).min(8)
+            }
+            _ => 1,
+        };
+        self.entries.insert(addr, (next, now));
+    }
+
+    pub fn clear_addr(&mut self, addr: u64) {
+        self.entries.remove(&addr);
     }
 }
 

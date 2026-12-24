@@ -791,4 +791,83 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(tmp_dir);
     }
+
+    #[test]
+    fn ble_connect_backoff_and_service_data_peer_id_extraction() {
+        use crate::mesh::{
+            extract_service_data_peer_id, BleConnectBackoff, BITCHAT_SERVICE_UUID_U128,
+        };
+        use std::time::{Duration, Instant};
+
+        // 1. Verify 128-bit ServiceData (AD Type 0x21) little-endian UUID + 8-byte peerID parsing
+        let mut ad_bytes = Vec::new();
+        ad_bytes.extend_from_slice(&BITCHAT_SERVICE_UUID_U128.to_le_bytes());
+        ad_bytes.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef, 0x01, 0x23, 0x45, 0x67]);
+        assert_eq!(
+            extract_service_data_peer_id(&ad_bytes).as_deref(),
+            Some("deadbeef01234567")
+        );
+        // Wrong UUID or truncated section must be rejected fail-closed
+        assert!(extract_service_data_peer_id(&[0u8; 24]).is_none());
+        assert!(extract_service_data_peer_id(&ad_bytes[..20]).is_none());
+
+        // 2. Verify exponential backoff prevents Unreachable reconnect storms (5s -> 10s -> 20s -> 30s)
+        let mut backoff = BleConnectBackoff::default();
+        let addr = 0xAABBCCDDEEFFu64;
+        let t0 = Instant::now();
+        assert!(backoff.is_allowed(addr, t0));
+
+        backoff.record_failure(addr, t0);
+        assert!(!backoff.is_allowed(addr, t0 + Duration::from_secs(4)));
+        assert!(backoff.is_allowed(addr, t0 + Duration::from_secs(5)));
+
+        let t1 = t0 + Duration::from_secs(5);
+        backoff.record_failure(addr, t1);
+        assert!(!backoff.is_allowed(addr, t1 + Duration::from_secs(9)));
+        assert!(backoff.is_allowed(addr, t1 + Duration::from_secs(10)));
+
+        let t2 = t1 + Duration::from_secs(10);
+        backoff.record_failure(addr, t2);
+        assert!(!backoff.is_allowed(addr, t2 + Duration::from_secs(19)));
+        assert!(backoff.is_allowed(addr, t2 + Duration::from_secs(20)));
+
+        let t3 = t2 + Duration::from_secs(20);
+        backoff.record_failure(addr, t3);
+        assert!(!backoff.is_allowed(addr, t3 + Duration::from_secs(29)));
+        assert!(backoff.is_allowed(addr, t3 + Duration::from_secs(30)));
+
+        // Clearing address on clean disconnect or success resets backoff immediately
+        backoff.clear_addr(addr);
+        assert!(backoff.is_allowed(addr, t3 + Duration::from_secs(1)));
+    }
+
+    #[tokio::test]
+    async fn ble_bridge_shutdown_endpoint_and_version_health_probe() {
+        use crate::ble_bridge::{build_bridge_router_with_shutdown, probe_ble_bridge_version};
+        use crate::mesh::MeshController;
+
+        let mesh = MeshController::new();
+        let (tx, mut rx) = tokio::sync::watch::channel(false);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = build_bridge_router_with_shutdown(mesh, Some(tx));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        assert_eq!(
+            probe_ble_bridge_version(port).await.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/api/ble/shutdown"))
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success());
+        rx.changed().await.unwrap();
+        assert!(*rx.borrow());
+    }
 }

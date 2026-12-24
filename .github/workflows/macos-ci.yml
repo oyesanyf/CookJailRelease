@@ -111,7 +111,7 @@ jobs:
           mkdir -p macos/dist macos/dmg-stage
           cp -R "macos/build-release/Build/Products/Release/Cook County Release Monitor.app" macos/dmg-stage/
           ln -s /Applications macos/dmg-stage/Applications
-          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg"
+          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.6-macOS.dmg"
           hdiutil create \
             -volname "Cook County Release Monitor" \
             -srcfolder macos/dmg-stage \
@@ -135,7 +135,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: macos-universal-dmg
-          path: macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg
+          path: macos/dist/CookCountyReleaseMonitor-v1.3.6-macOS.dmg
           retention-days: 30
 
       - name: Publish single macOS DMG to GitHub Release v1.3.0
@@ -143,5 +143,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg"
+          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.6-macOS.dmg"
           gh release upload v1.3.0 "$DMG" --clobber
+          gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.0-macOS.dmg -y 2>/dev/null || true

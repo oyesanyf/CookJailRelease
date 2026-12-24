@@ -218,6 +218,38 @@ fun ShiftMeshScreen(
             }
 
             if (isActive) {
+                item(key = "nearby_peers_strip") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Nearby Volunteers (${mesh.peers.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (mesh.peers.isEmpty()) {
+                            Text(
+                                text = "Waiting for nearby Cook Release Monitor devices to link over Bluetooth (~30–100 ft). Messages deliver once at least 1 volunteer links.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                mesh.peers.forEach { peer ->
+                                    SuggestionChip(
+                                        onClick = {},
+                                        label = { Text("${peer.handle} (${peer.rssi} dBm)") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item(key = "quick_beacons") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
