@@ -105,106 +105,77 @@ jobs:
           path: ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip
           retention-days: 14
 
-      - name: Publish iOS packages, SHA256SUMS, and release notes to GitHub Release v1.3.0
+      - name: Publish single current iPhone IPA and release notes to GitHub Release v1.3.0
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           IPA_PATH="ios/dist/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa"
-          SIM_PATH="ios/dist/CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip"
           IPA_SHA256="$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')"
           IPA_BYTES="$(wc -c < "$IPA_PATH" | tr -d ' ')"
-          SIM_SHA256="$(shasum -a 256 "$SIM_PATH" | awk '{print $1}')"
-          SIM_BYTES="$(wc -c < "$SIM_PATH" | tr -d ' ')"
 
-          python3 - "$IPA_BYTES" "$IPA_SHA256" "$SIM_BYTES" "$SIM_SHA256" <<'PY'
+          python3 - "$IPA_BYTES" "$IPA_SHA256" <<'PY'
           import pathlib, sys
           ipa_bytes = int(sys.argv[1])
           ipa_sha = sys.argv[2]
-          sim_bytes = int(sys.argv[3])
-          sim_sha = sys.argv[4]
 
-          apk_sha = "8f23993805e2058c3c80e795b0e56c89667e7eb245c4c56ebd164dd8ecdb4284"
-          aab_sha = "07877ddbf198adc2600fd9536772ca5f3051be94a19f164d629624cae2f0a38e"
-          dbg_sha = "d6fb5261392d998351e4d046be587620bc1119be81f0dc549411120c97014838"
+          notes = f"""# Install Here — Cook County Release Monitor (Current Release)
 
-          checksums = "\n".join([
-              f"{apk_sha}  CookCountyReleaseMonitor-v1.3.0.apk",
-              f"{aab_sha}  CookCountyReleaseMonitor-v1.3.0.aab",
-              f"{dbg_sha}  CookCountyReleaseMonitor-v1.3.0-debug.apk",
-              f"{ipa_sha}  CookCountyReleaseMonitor-v1.3.0-unsigned.ipa",
-              f"{sim_sha}  CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip",
-          ]) + "\n"
-          pathlib.Path("ios/dist/SHA256SUMS.txt").write_text(checksums, encoding="utf-8")
+          > **Only one current install package per platform is published here.** Pick your device below and click **Install Here**:
 
-          notes = f"""# Cook County Release Monitor v1.3.0
+          | Platform | Current Version | Direct Download | Notes |
+          | :--- | :--- | :--- | :--- |
+          | **Android** (8.0+) | `v1.3.0` (Signed APK) | **[Install Here — Android (.apk)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)** | Cryptographically signed; installs/updates directly on Android phones |
+          | **iPhone / iPad** (iOS 16+) | `v1.3.0` (arm64 IPA) | **[Install Here — iPhone (.ipa)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** | Install free via [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) ({ipa_bytes:,} bytes) |
+          | **Windows** (10/11 x64) | `v1.3.3` (MSI + Service) | **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.3-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat; unsigned (click *More info -> Run anyway*) |
+          | **macOS** (13+ Apple Silicon & Intel) | `v1.3.0` (Universal DMG) | **[Install Here — macOS (.dmg)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** | Native SwiftUI + 2-way CoreBluetooth chat; unsigned (*Right-click -> Open*) |
 
-          Independent, privacy-first **Android, iPhone (iOS), and Windows (Desktop App + Windows Service)** application for Chicago community support volunteers and family members waiting outside Cook County Department of Corrections (Division 5, 2700 S. California Ave).
+          > **Disclaimer:** Independent community support tool for volunteers and families outside Cook County Department of Corrections (Division 5, 2700 S. California Ave) — **not** affiliated with or endorsed by the Cook County Sheriff's Office. Official public source: https://iic.ccsheriff.org/DetaineeDischarge
 
-          > **Disclaimer:** Independent community support tool — **not** affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity. Official public source: https://iic.ccsheriff.org/DetaineeDischarge
+          ## What's Included in the Current Release
 
-          ## What's New in v1.3.0
+          - **Two-Way Nearby Bluetooth Chat Across All 4 Platforms (Android, iPhone, Windows & macOS):** Clean-room Bitchat v2 BLE mesh (`F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C`) with serialized GATT MTU negotiation, live `2-Way BLE (out / sub)` connection telemetry, automatic break start/return/interruption announcements, quick shift check-ins, offline public board relay (`VIA MESH`), ephemeral shift IDs, and strict watchlist privacy isolation.
+          - **Cleaner, Collapsible Pages Across Every Tab:** Decluttered **Queue**, **Stats**, **Nearby**, and **Shift** screens with one-tap **Expand All / Collapse All** controls so key numbers fit at a glance and long lists expand on demand.
+          - **Native macOS 13+ Universal App (`.dmg`) & Windows Rust Service (`.msi`):** Full 4-tab parity across desktop and mobile, including the Volunteer Break Window Advisor, Guarded Break Timer, live CCSO `MvcGrid` scraper, and fixed full-height Official Portal viewer.
 
-          - **Cleaner, Collapsible Pages Across the Entire App (Android & iOS):** Decluttered every long screen so the most important information fits at a glance and detailed lists or charts expand only when tapped — with one-tap **Expand All / Collapse All** controls:
-            - **Queue Tab:** Keeps the Decision Banner, KPI tiles, and Search bar cleanly up front, tucks **Live Stats, Filters & Sort** into a compact expandable row, keeps **Imminent Exits** and **Pinned Watchlist** matches open by default, and collapses long bulk groups (**Actively Reviewing**, **NO GO / Holds**, **Already Discharged**) with counts and 1-line summaries until tapped. Searching or tapping a KPI tile immediately shows matching rows flat and expanded.
-            - **Stats Tab:** Collapses all 6 analytics cards (**Queue Length & Trend**, **Wait Estimates**, **Release Pace**, **Observed Turnaround**, **Board Stage Breakdown**, **Intake Cohort Age**) and the Break Advisor's detailed activity rows with live headline summaries on every header so you can read key numbers instantly and tap any section to open charts and bars.
-            - **Shift Tab:** Keeps **Overnight Shift Controls** ready while collapsing **Local Notification Alerts**, **Pinned Booking Watchlist**, and **Official Sources & Disclaimer** into crisp summary rows.
-            - **Nearby Tab:** Collapses the multi-line **Privacy Reminder** into a compact 1-line expandable row.
-          - **Windows Desktop App, Windows Service, Nearby Bluetooth Chat & MSI Installer (Rust, `v1.3.2`):** Self-contained native Windows x64 executable (`CookCountyReleaseMonitor-v1.3.2-windows-x64.msi`) with native WinRT **Nearby Bluetooth Chat** (Bitchat v2 BLE mesh compatible with Android & iPhone volunteers, automatic break announcements, and offline board relay), custom titlebar/taskbar icons + Web App Manifest, `CookJailReleaseService` background Windows Service (`http://127.0.0.1:47390`, loopback-only), and Start Menu & Desktop shortcuts — zero runtime dependencies and zero `PATH` modifications.
-          - **All `v1.2.1` Features Included:** Automatic Nearby Bluetooth Chat break announcements (start/return/completion/interruption), friendly **Nearby** Bitchat v2 BLE Mesh tab with offline public board relay, full-height in-app Official Portal viewer, Volunteer Break Window Advisor & Guarded Break Timer, and portal-first `https://iic.ccsheriff.org/DetaineeDischarge` syncing.
+          ## Quick Install Steps
 
-          ## Direct Android Install (`.apk`)
+          ### Android (`.apk`)
+          1. Tap **[Install Here — Android (.apk)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)** on your phone.
+          2. Open the downloaded file, allow **Install unknown apps** if asked, and tap **Install** / **Update** *(Play Protect prompt: More details -> Install anyway)*.
 
-          1. Download **`CookCountyReleaseMonitor-v1.3.0.apk`** below on your Android phone (Android 8.0+).
-          2. Open the downloaded `.apk` file and allow **"Install unknown apps"** for your browser/Files app if prompted.
-          3. Tap **Install** (or **Update** over any previous version — your saved watchlist and history stay intact). If Play Protect prompts *"Unrecognized app"*, tap **More details -> Install anyway**.
+          ### iPhone (`.ipa`)
+          1. Download **[Install Here — iPhone (.ipa)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** on a Windows PC or Mac.
+          2. Install free **[Sideloadly](https://sideloadly.io/)** (or **[AltStore](https://altstore.io/)**), plug in your iPhone via USB, drag the `.ipa` into Sideloadly, enter your Apple ID, and click **Start**.
+          3. On your iPhone (first time only): enable **Developer Mode** (*Settings -> Privacy & Security -> Developer Mode*) and trust your Apple ID (*Settings -> General -> VPN & Device Management*).
 
-          ## Direct iPhone Install (`.ipa`, iOS 16+)
+          ### Windows (`.msi` Installer + Background Service)
+          1. Download **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.3-windows-x64.msi)** and double-click to install.
+          2. **Unsigned warning:** Because we have not purchased a commercial Windows code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"* — it is **not** a virus; click **More info -> Run anyway**.
+          3. Installs and starts `CookJailReleaseService` (`http://127.0.0.1:47390`, loopback-only, zero `PATH` changes) and adds Desktop & Start Menu shortcuts.
 
-          Apple does not allow installing unsigned `.ipa` files directly from Safari — install it for free from any **Windows PC or Mac** using your free Apple ID:
+          ### macOS (`.dmg` Universal App — Apple Silicon & Intel)
+          1. Download **[Install Here — macOS (.dmg)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** and double-click to open.
+          2. Drag **Cook County Release Monitor** into the **Applications** folder.
+          3. **Unsigned warning (first launch):** Because this community build is not notarized with a paid Apple Developer ID yet, macOS Gatekeeper may block double-clicking — **Right-click (or Control-click)** the app in Applications and choose **Open** (or go to *System Settings -> Privacy & Security -> Open Anyway*).
+          4. Open the **Nearby** tab and allow Bluetooth when macOS prompts to chat with nearby Android, iPhone, Windows, and Mac volunteers.
 
-          1. Download **`CookCountyReleaseMonitor-v1.3.0-unsigned.ipa`** below on your Windows PC or Mac.
-          2. Install **[Sideloadly](https://sideloadly.io/)** (free for Windows & macOS) or **[AltStore](https://altstore.io/)**.
-          3. Plug your iPhone into your computer via USB, unlock it, and tap **Trust This Computer**.
-          4. Drag **`CookCountyReleaseMonitor-v1.3.0-unsigned.ipa`** into Sideloadly, enter your free Apple ID, and click **Start**.
-          5. On your iPhone (first time only):
-             - If prompted for **Developer Mode** (iOS 16+), go to **Settings -> Privacy & Security -> Developer Mode**, turn it **ON**, and restart.
-             - Go to **Settings -> General -> VPN & Device Management** -> tap your Apple ID -> tap **Trust**.
-          6. Open **Cook Release** on your iPhone. *(Free Apple ID signatures renew every 7 days via Sideloadly/AltStore; your watchlist and history stay saved.)*
-
-          ## Direct Windows Install (`.msi` Installer + Windows Service, Windows 10/11 x64)
-
-          1. Download **`CookCountyReleaseMonitor-v1.3.2-windows-x64.msi`** below on your Windows PC.
-          2. Double-click the `.msi` file to install — it registers and starts the **`CookJailReleaseService`** Windows Service automatically (`Start = Automatic`, loopback-only `http://127.0.0.1:47390`) and creates **Start Menu** and **Desktop** shortcuts (never modifies your system or user `PATH`).
-          3. Click **Cook County Release Monitor** on your Desktop or Start Menu to open the collapsible 4-tab dashboard (including **Nearby** Bluetooth volunteer chat).
-          *(Portable no-install binary also available below: `CookCountyReleaseMonitor-v1.3.2-windows-x64.exe`.)*
-
-          ## All Published Packages & Integrity Verification
-
-          - **App / Bundle ID:** `org.chicago.cookjailrelease`
+          ## Package Integrity
+          - **App / Bundle ID:** `org.chicago.cookjailrelease` (macOS: `org.chicago.cookjailrelease.macos`)
+          - **iPhone IPA SHA-256:** `{ipa_sha}`
           - **Android Signing Cert SHA-256:** `5afc22f3b7ceecf6bbb8891caa57bc1f34c5c90703d1b4caedd4603a74a254a9`
-          - **Android Signed Release APK (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0.apk` (1,903,276 bytes)
-            - **SHA-256:** `{apk_sha}`
-          - **Android Signed Play Store Bundle (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0.aab` (4,717,082 bytes)
-            - **SHA-256:** `{aab_sha}`
-          - **Android Debug APK (`v1.3.0`):** `CookCountyReleaseMonitor-v1.3.0-debug.apk` (20,557,336 bytes)
-            - **SHA-256:** `{dbg_sha}`
-          - **iPhone IPA (`v1.3.0`, arm64 unsigned):** `CookCountyReleaseMonitor-v1.3.0-unsigned.ipa` ({ipa_bytes:,} bytes)
-            - **SHA-256:** `{ipa_sha}`
-          - **iOS Simulator Bundle (`v1.3.0`, macOS Xcode Simulator):** `CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip` ({sim_bytes:,} bytes)
-            - **SHA-256:** `{sim_sha}`
-          - **Windows x64 Installer + Service (`v1.3.2`):** `CookCountyReleaseMonitor-v1.3.2-windows-x64.msi` & `CookCountyReleaseMonitor-v1.3.2-windows-x64.exe` (checksums in `SHA256SUMS-windows.txt`)
-          - **Checksum Manifests:** `SHA256SUMS.txt` (Android/iOS) & `SHA256SUMS-windows.txt` (Windows)
           """
           pathlib.Path("ios/dist/release_notes_v1.3.0.md").write_text(notes.strip() + "\n", encoding="utf-8")
           PY
 
           if gh release view v1.3.0 >/dev/null 2>&1; then
-            gh release upload v1.3.0 "$IPA_PATH" "$SIM_PATH" ios/dist/SHA256SUMS.txt --clobber
-            gh release edit v1.3.0 --notes-file ios/dist/release_notes_v1.3.0.md
+            gh release upload v1.3.0 "$IPA_PATH" --clobber
+            gh release edit v1.3.0 --title "Cook County Release Monitor — Current Release (Android, iPhone, Windows, macOS)" --notes-file ios/dist/release_notes_v1.3.0.md
+            gh release delete-asset v1.3.0 CookCountyReleaseMonitor-v1.3.0-iOS-Simulator.app.zip -y 2>/dev/null || true
+            gh release delete-asset v1.3.0 SHA256SUMS.txt -y 2>/dev/null || true
           else
-            gh release create v1.3.0 "$IPA_PATH" "$SIM_PATH" ios/dist/SHA256SUMS.txt \
-              --title "Cook County Release Monitor v1.3.0" \
+            gh release create v1.3.0 "$IPA_PATH" \
+              --title "Cook County Release Monitor — Current Release (Android, iPhone, Windows, macOS)" \
               --notes-file ios/dist/release_notes_v1.3.0.md \
               --target main
           fi

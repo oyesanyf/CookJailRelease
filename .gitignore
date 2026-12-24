@@ -39,3 +39,12 @@ windows/target/
 windows/dist/
 *.msi
 *.wixpdb
+
+# macOS / Xcode generated artifacts
+macos/CookJailReleaseMac.xcodeproj/
+macos/Resources/AppIcon.icns
+macos/build/
+macos/build-release/
+macos/dist/
+macos/dmg-stage/
+*.dmg

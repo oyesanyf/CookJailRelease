@@ -617,4 +617,65 @@ mod tests {
         assert_eq!(decoded.active_processing_count, 1);
         assert_eq!(decoded.no_go_hold_count, 1);
     }
+
+    #[test]
+    fn bitchat_two_way_mesh_controller_chat_delivery_mute_and_clear() {
+        use crate::mesh::{
+            split_into_frames, MeshController, MeshTransportState, DEFAULT_MAX_FRAME_BYTES,
+        };
+
+        let laptop = MeshController::new();
+        let phone = MeshController::new();
+        let (laptop_tx, mut laptop_rx) = tokio::sync::mpsc::channel(32);
+        let (phone_tx, mut phone_rx) = tokio::sync::mpsc::channel(32);
+
+        laptop.set_transport_status(MeshTransportState::Active, true, Some("Test".to_string()));
+        phone.set_transport_status(MeshTransportState::Active, true, Some("Test".to_string()));
+        // Attach deterministic in-memory loopback pipes to verify two-way packet flow
+        laptop.attach_test_outbound_channel(laptop_tx);
+        phone.attach_test_outbound_channel(phone_tx);
+
+        // 1. Laptop -> Phone ANNOUNCE and Chat Message
+        laptop.enqueue_announce();
+        assert!(laptop.send_shift_message("Hello from Windows laptop at Div 5!"));
+        let mut laptop_sent = 0usize;
+        while let Ok(pkt) = laptop_rx.try_recv() {
+            laptop_sent += 1;
+            for frame in split_into_frames(&pkt, 90) {
+                phone.handle_incoming_frame(&frame, -55);
+            }
+        }
+        assert_eq!(laptop_sent, 2);
+
+        let phone_ui = phone.ui_snapshot();
+        assert_eq!(phone_ui.peers.len(), 1);
+        assert_eq!(phone_ui.peers[0].handle, laptop.local_handle());
+        assert_eq!(phone_ui.messages.len(), 1);
+        assert_eq!(phone_ui.messages[0].text, "Hello from Windows laptop at Div 5!");
+        assert!(!phone_ui.messages[0].is_from_self);
+
+        // 2. Phone -> Laptop reply
+        assert!(phone.send_shift_message("Got it on Android phone — covering door!"));
+        while let Ok(pkt) = phone_rx.try_recv() {
+            for frame in split_into_frames(&pkt, DEFAULT_MAX_FRAME_BYTES) {
+                laptop.handle_incoming_frame(&frame, -58);
+            }
+        }
+
+        let laptop_ui = laptop.ui_snapshot();
+        assert_eq!(laptop_ui.messages.len(), 2);
+        assert!(laptop_ui.messages[0].is_from_self);
+        assert_eq!(
+            laptop_ui.messages[1].text,
+            "Got it on Android phone — covering door!"
+        );
+        assert!(!laptop_ui.messages[1].is_from_self);
+
+        // 3. Mute removes remote sender messages; clear empties local feed
+        let phone_id = laptop_ui.messages[1].sender_id_hex.clone();
+        laptop.toggle_mute_peer(&phone_id);
+        assert_eq!(laptop.ui_snapshot().messages.len(), 1);
+        laptop.clear_local_history();
+        assert_eq!(laptop.ui_snapshot().messages.len(), 0);
+    }
 }

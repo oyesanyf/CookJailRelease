@@ -1,0 +1,147 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-package:
+    name: Swift Tests, Universal macOS App (CoreBluetooth Chat) & DMG
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Print Xcode and Swift environment
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run Swift Package unit, scraper, analytics, and 2-way Bitchat chat tests
+        working-directory: ios/CookJailReleaseCore
+        run: swift test --parallel
+
+      - name: Generate macOS AppIcon.icns from high-res icon
+        run: |
+          mkdir -p macos/Resources macos/build/AppIcon.iconset
+          SRC="play-store-assets/icon_512x512.png"
+          sips -z 16 16     "$SRC" --out macos/build/AppIcon.iconset/icon_16x16.png
+          sips -z 32 32     "$SRC" --out macos/build/AppIcon.iconset/icon_16x16@2x.png
+          sips -z 32 32     "$SRC" --out macos/build/AppIcon.iconset/icon_32x32.png
+          sips -z 64 64     "$SRC" --out macos/build/AppIcon.iconset/icon_32x32@2x.png
+          sips -z 128 128   "$SRC" --out macos/build/AppIcon.iconset/icon_128x128.png
+          sips -z 256 256   "$SRC" --out macos/build/AppIcon.iconset/icon_128x128@2x.png
+          sips -z 256 256   "$SRC" --out macos/build/AppIcon.iconset/icon_256x256.png
+          sips -z 512 512   "$SRC" --out macos/build/AppIcon.iconset/icon_256x256@2x.png
+          sips -z 512 512   "$SRC" --out macos/build/AppIcon.iconset/icon_512x512.png
+          cp "$SRC"         macos/build/AppIcon.iconset/icon_512x512@2x.png
+          iconutil -c icns macos/build/AppIcon.iconset -o macos/Resources/AppIcon.icns
+          ls -lh macos/Resources/AppIcon.icns
+
+      - name: Install XcodeGen
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --version
+
+      - name: Generate macOS Xcode project
+        working-directory: macos
+        run: xcodegen generate
+
+      - name: Build Universal macOS Release App (arm64 + x86_64)
+        run: |
+          xcodebuild \
+            -project macos/CookJailReleaseMac.xcodeproj \
+            -scheme CookCountyReleaseMonitor \
+            -configuration Release \
+            -derivedDataPath macos/build-release \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Ad-hoc sign Universal macOS App with Bluetooth & Network entitlements
+        run: |
+          APP="macos/build-release/Build/Products/Release/Cook County Release Monitor.app"
+          codesign --force --deep --sign - --entitlements macos/CookJailRelease.entitlements "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP"
+
+      - name: Verify Universal binary, CoreBluetooth Chat linkage, Info.plist, and AppIcon
+        run: |
+          APP="macos/build-release/Build/Products/Release/Cook County Release Monitor.app"
+          BIN="$APP/Contents/MacOS/Cook County Release Monitor"
+          PLIST="$APP/Contents/Info.plist"
+          test -d "$APP"
+          test -x "$BIN"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
+
+          echo "=== Architectures (lipo) ==="
+          lipo -info "$BIN"
+          lipo -info "$BIN" | grep -q "arm64"
+          lipo -info "$BIN" | grep -q "x86_64"
+
+          echo "=== Linked Frameworks (verify CoreBluetooth + WebKit + SwiftUI) ==="
+          otool -L "$BIN"
+          otool -L "$BIN" | grep -q "CoreBluetooth"
+          otool -L "$BIN" | grep -q "WebKit"
+
+          echo "=== Verify Bluetooth Privacy Keys in Info.plist ==="
+          /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$PLIST"
+
+          echo "=== Verify Nearby Bluetooth Chat symbols compiled into macOS binary ==="
+          strings "$BIN" | grep -q "Division 5 Nearby Chat"
+          strings "$BIN" | grep -q "F47B5E2D-4A9E-4C5A-9B3F-8E1D2C3A4B5C"
+          strings "$BIN" | grep -q "A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D"
+          echo "macOS Universal App + CoreBluetooth Nearby Chat VERIFIED!"
+
+      - name: Package and verify Universal macOS .dmg installer
+        run: |
+          mkdir -p macos/dist macos/dmg-stage
+          cp -R "macos/build-release/Build/Products/Release/Cook County Release Monitor.app" macos/dmg-stage/
+          ln -s /Applications macos/dmg-stage/Applications
+          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg"
+          hdiutil create \
+            -volname "Cook County Release Monitor" \
+            -srcfolder macos/dmg-stage \
+            -ov \
+            -format UDZO \
+            "$DMG"
+          rm -rf macos/dmg-stage
+
+          # Mount-test the DMG to verify drag-to-Applications installer layout
+          MOUNT_DIR="$(mktemp -d)"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          test -d "$MOUNT_DIR/Cook County Release Monitor.app"
+          test -L "$MOUNT_DIR/Applications"
+          hdiutil detach "$MOUNT_DIR"
+          rmdir "$MOUNT_DIR"
+
+          shasum -a 256 "$DMG"
+          ls -lh "$DMG"
+
+      - name: Upload macOS DMG workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-universal-dmg
+          path: macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg
+          retention-days: 30
+
+      - name: Publish single macOS DMG to GitHub Release v1.3.0
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DMG="macos/dist/CookCountyReleaseMonitor-v1.3.0-macOS.dmg"
+          gh release upload v1.3.0 "$DMG" --clobber

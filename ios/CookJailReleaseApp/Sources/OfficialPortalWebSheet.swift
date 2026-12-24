@@ -1,9 +1,9 @@
 import SwiftUI
 import WebKit
 
-/// Full-screen in-app viewer for https://iic.ccsheriff.org/DetaineeDischarge that fixes
+/// Full-screen / modal in-app viewer for https://iic.ccsheriff.org/DetaineeDischarge that fixes
 /// Cook County's Bootstrap `.ratio.ratio-16x9` mobile iframe CSS so the full discharge table
-/// displays cleanly instead of clipping at ~210px height on phones.
+/// displays cleanly instead of clipping at ~210px height on phones and desktops.
 struct OfficialPortalWebSheet: View {
     let urlString: String
     let title: String
@@ -37,45 +37,60 @@ struct OfficialPortalWebSheet: View {
                 }
             }
             .navigationTitle(title)
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close portal viewer")
+                    closeButton
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button {
-                        reloadCounter += 1
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .accessibilityLabel("Reload page")
-
-                    Button {
-                        if let target = URL(string: urlString) {
-                            openURL(target)
-                        }
-                    } label: {
-                        Image(systemName: "safari")
-                    }
-                    .accessibilityLabel("Open in Safari")
+                    reloadAndExternalButtons
                 }
             }
+            #else
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    closeButton
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    reloadAndExternalButtons
+                }
+            }
+            #endif
         }
+    }
+
+    private var closeButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "xmark")
+        }
+        .accessibilityLabel("Close portal viewer")
+    }
+
+    @ViewBuilder
+    private var reloadAndExternalButtons: some View {
+        Button {
+            reloadCounter += 1
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .accessibilityLabel("Reload page")
+
+        Button {
+            if let target = URL(string: urlString) {
+                openURL(target)
+            }
+        } label: {
+            Image(systemName: "safari")
+        }
+        .accessibilityLabel("Open in Safari")
     }
 }
 
-private struct PortalWebViewRepresentable: UIViewRepresentable {
-    let url: URL
-    @Binding var isLoading: Bool
-    let reloadCounter: Int
-    let onOpenExternal: (URL) -> Void
-
-    private static let mobileIframeFixJs = """
+private enum PortalWebViewHelper {
+    static let mobileIframeFixJs = """
     (function() {
         var id = 'ccrm-mobile-iframe-fix';
         if (document.getElementById(id)) return;
@@ -90,14 +105,10 @@ private struct PortalWebViewRepresentable: UIViewRepresentable {
     })();
     """
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(isLoading: $isLoading, onOpenExternal: onOpenExternal)
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
+    static func buildWebView(coordinator: PortalWebViewCoordinator, url: URL, reloadCounter: Int) -> WKWebView {
         let controller = WKUserContentController()
         let script = WKUserScript(
-            source: Self.mobileIframeFixJs,
+            source: mobileIframeFixJs,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         )
@@ -105,14 +116,107 @@ private struct PortalWebViewRepresentable: UIViewRepresentable {
 
         let config = WKWebViewConfiguration()
         config.userContentController = controller
+        #if os(iOS)
         config.allowsInlineMediaPlayback = false
+        #endif
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
+        webView.navigationDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = true
-        context.coordinator.lastReloadCounter = reloadCounter
+        coordinator.lastReloadCounter = reloadCounter
         webView.load(URLRequest(url: url))
         return webView
+    }
+}
+
+private final class PortalWebViewCoordinator: NSObject, WKNavigationDelegate {
+    @Binding var isLoading: Bool
+    let onOpenExternal: (URL) -> Void
+    var lastReloadCounter = 0
+
+    init(isLoading: Binding<Bool>, onOpenExternal: @escaping (URL) -> Void) {
+        self._isLoading = isLoading
+        self.onOpenExternal = onOpenExternal
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        DispatchQueue.main.async {
+            self.isLoading = true
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript(PortalWebViewHelper.mobileIframeFixJs, completionHandler: nil)
+        DispatchQueue.main.async {
+            self.isLoading = false
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        DispatchQueue.main.async {
+            self.isLoading = false
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        DispatchQueue.main.async {
+            self.isLoading = false
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let targetUrl = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if targetUrl.absoluteString == "about:blank" {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = targetUrl.scheme?.lowercased() ?? ""
+        let host = targetUrl.host?.lowercased() ?? ""
+        let isAllowedCcso = scheme == "https" && (
+            host == "ccsheriff.org" ||
+                host.hasSuffix(".ccsheriff.org") ||
+                host == "cookcountysheriffil.gov" ||
+                host.hasSuffix(".cookcountysheriffil.gov")
+        )
+        if isAllowedCcso {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated {
+            onOpenExternal(targetUrl)
+        }
+        decisionHandler(.cancel)
+    }
+}
+
+#if os(iOS)
+private struct PortalWebViewRepresentable: UIViewRepresentable {
+    let url: URL
+    @Binding var isLoading: Bool
+    let reloadCounter: Int
+    let onOpenExternal: (URL) -> Void
+
+    func makeCoordinator() -> PortalWebViewCoordinator {
+        PortalWebViewCoordinator(isLoading: $isLoading, onOpenExternal: onOpenExternal)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        PortalWebViewHelper.buildWebView(
+            coordinator: context.coordinator,
+            url: url,
+            reloadCounter: reloadCounter
+        )
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
@@ -121,75 +225,31 @@ private struct PortalWebViewRepresentable: UIViewRepresentable {
             uiView.reload()
         }
     }
+}
+#elseif os(macOS)
+private struct PortalWebViewRepresentable: NSViewRepresentable {
+    let url: URL
+    @Binding var isLoading: Bool
+    let reloadCounter: Int
+    let onOpenExternal: (URL) -> Void
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        @Binding var isLoading: Bool
-        let onOpenExternal: (URL) -> Void
-        var lastReloadCounter = 0
+    func makeCoordinator() -> PortalWebViewCoordinator {
+        PortalWebViewCoordinator(isLoading: $isLoading, onOpenExternal: onOpenExternal)
+    }
 
-        init(isLoading: Binding<Bool>, onOpenExternal: @escaping (URL) -> Void) {
-            self._isLoading = isLoading
-            self.onOpenExternal = onOpenExternal
-        }
+    func makeNSView(context: Context) -> WKWebView {
+        PortalWebViewHelper.buildWebView(
+            coordinator: context.coordinator,
+            url: url,
+            reloadCounter: reloadCounter
+        )
+    }
 
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            DispatchQueue.main.async {
-                self.isLoading = true
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            webView.evaluateJavaScript(PortalWebViewRepresentable.mobileIframeFixJs, completionHandler: nil)
-            DispatchQueue.main.async {
-                self.isLoading = false
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            DispatchQueue.main.async {
-                self.isLoading = false
-            }
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            didFailProvisionalNavigation navigation: WKNavigation!,
-            withError error: Error
-        ) {
-            DispatchQueue.main.async {
-                self.isLoading = false
-            }
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            decidePolicyFor navigationAction: WKNavigationAction,
-            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-        ) {
-            guard let targetUrl = navigationAction.request.url else {
-                decisionHandler(.allow)
-                return
-            }
-            if targetUrl.absoluteString == "about:blank" {
-                decisionHandler(.allow)
-                return
-            }
-            let scheme = targetUrl.scheme?.lowercased() ?? ""
-            let host = targetUrl.host?.lowercased() ?? ""
-            let isAllowedCcso = scheme == "https" && (
-                host == "ccsheriff.org" ||
-                    host.hasSuffix(".ccsheriff.org") ||
-                    host == "cookcountysheriffil.gov" ||
-                    host.hasSuffix(".cookcountysheriffil.gov")
-            )
-            if isAllowedCcso {
-                decisionHandler(.allow)
-                return
-            }
-            if navigationAction.navigationType == .linkActivated {
-                onOpenExternal(targetUrl)
-            }
-            decisionHandler(.cancel)
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        if context.coordinator.lastReloadCounter != reloadCounter {
+            context.coordinator.lastReloadCounter = reloadCounter
+            nsView.reload()
         }
     }
 }
+#endif

@@ -178,4 +178,89 @@ final class BitchatPacketCodecTests: XCTestCase {
             XCTAssertEqual(String(data: decoded?.payload ?? Data(), encoding: .utf8), msg)
         }
     }
+
+    func testTwoWayMacAndMobilePeerChatExchangeOverSmallMtuAndMultiHopRelay() {
+        // Simulate Mac / iPhone peer A <-> Windows / Android peer B two-way BLE chat
+        let macSender = Data([0xA1, 0xB2, 0xC3, 0xD4, 0x01, 0x02, 0x03, 0x04])
+        let phoneSender = Data([0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80])
+        let macHandle = BitchatWireSpec.defaultEphemeralHandle(senderId: macSender)
+        let phoneHandle = BitchatWireSpec.defaultEphemeralHandle(senderId: phoneSender)
+
+        let macReassembler = MeshFragmentReassembler()
+        let phoneReassembler = MeshFragmentReassembler()
+        let macDedup = MeshPacketDeduplicator(maxEntries: 64)
+        let phoneDedup = MeshPacketDeduplicator(maxEntries: 64)
+
+        // 1. Mac -> Phone ANNOUNCE + Chat message + Break announcement (at constrained 64-byte ATT MTU)
+        let macAnnounce = BitchatPacket(
+            type: BitchatWireSpec.typeAnnounce,
+            ttl: 2,
+            timestampMs: 1_765_287_300_000,
+            senderId: macSender,
+            payload: Data(macHandle.utf8)
+        )
+        let announceFrames = BitchatPacketCodec.splitIntoFrames(macAnnounce, maxFrameBytes: 64)
+        var phoneGotAnnounce: BitchatPacket?
+        for frame in announceFrames {
+            guard let decoded = BitchatPacketCodec.decode(frame) else {
+                XCTFail("Phone failed to decode Mac announce frame")
+                return
+            }
+            phoneGotAnnounce = phoneReassembler.ingest(decoded)
+        }
+        XCTAssertEqual(String(data: phoneGotAnnounce?.payload ?? Data(), encoding: .utf8), macHandle)
+        XCTAssertTrue(phoneDedup.markIfNew(phoneGotAnnounce!.dedupKey()))
+
+        let macChatText = BitchatWireSpec.sanitizeUserMessage(
+            "[Div5] Mac station online outside Division 5 — 2 imminent exits coming out now!"
+        )
+        let macMsg = BitchatPacket(
+            type: BitchatWireSpec.typeMessage,
+            ttl: BitchatWireSpec.defaultTtl,
+            timestampMs: 1_765_287_301_000,
+            senderId: macSender,
+            payload: Data(macChatText.utf8)
+        )
+        let macMsgFrames = BitchatPacketCodec.splitIntoFrames(macMsg, maxFrameBytes: 64)
+        XCTAssertGreaterThanOrEqual(macMsgFrames.count, 2)
+        // Deliver out-of-order to verify fragment reassembly resilience
+        var phoneGotMsg: BitchatPacket?
+        for frame in macMsgFrames.reversed() {
+            guard let decoded = BitchatPacketCodec.decode(frame) else {
+                XCTFail("Phone failed to decode Mac message fragment")
+                return
+            }
+            phoneGotMsg = phoneReassembler.ingest(decoded)
+        }
+        XCTAssertEqual(String(data: phoneGotMsg?.payload ?? Data(), encoding: .utf8), macChatText)
+        XCTAssertTrue(phoneDedup.markIfNew(phoneGotMsg!.dedupKey()))
+        // Duplicate flood replay with decremented TTL must be suppressed
+        let relayedCopy = phoneGotMsg!.withDecrementedTtl()!
+        XCTAssertFalse(phoneDedup.markIfNew(relayedCopy.dedupKey()))
+
+        // 2. Phone -> Mac reply (including VolunteerShiftBeacon wire format)
+        let phoneReply = BitchatPacket(
+            type: BitchatWireSpec.typeMessage,
+            ttl: BitchatWireSpec.defaultTtl,
+            timestampMs: 1_765_287_302_000,
+            senderId: phoneSender,
+            payload: Data(VolunteerShiftBeacon.coveringDoor.wireText.utf8)
+        )
+        let phoneFrames = BitchatPacketCodec.splitIntoFrames(phoneReply, maxFrameBytes: 90)
+        var macGotReply: BitchatPacket?
+        for frame in phoneFrames {
+            guard let decoded = BitchatPacketCodec.decode(frame) else {
+                XCTFail("Mac failed to decode Phone reply frame")
+                return
+            }
+            macGotReply = macReassembler.ingest(decoded)
+        }
+        XCTAssertEqual(
+            String(data: macGotReply?.payload ?? Data(), encoding: .utf8),
+            VolunteerShiftBeacon.coveringDoor.wireText
+        )
+        XCTAssertEqual(macGotReply?.senderIdHex, BitchatWireSpec.toHex(phoneSender))
+        XCTAssertTrue(macDedup.markIfNew(macGotReply!.dedupKey()))
+        XCTAssertEqual(phoneHandle, "Div5-1020")
+    }
 }

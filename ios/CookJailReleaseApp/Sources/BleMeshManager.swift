@@ -6,6 +6,8 @@ struct MeshUiSnapshot: Equatable, Sendable {
     var transportState: MeshTransportState = .off
     var localHandle: String = ""
     var localPeerIdHex: String = ""
+    var centralLinks: Int = 0
+    var peripheralSubscribers: Int = 0
     var peers: [MeshPeer] = []
     var messages: [MeshShiftMessage] = []
     var latestRelayedSummary: MeshQueueSummary?
@@ -44,7 +46,7 @@ final class BleMeshManager: NSObject {
     private var peerMap: [String: MeshPeer] = [:]
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
     private var peerCharacteristics: [UUID: CBCharacteristic] = [:]
-    private var subscribedCentrals: Set<UUID> = []
+    private var subscribedCentrals: [UUID: CBCentral] = [:]
     private var pendingNotifyFrames: [Data] = []
     private var currentSnapshot: MeshUiSnapshot
 
@@ -82,7 +84,11 @@ final class BleMeshManager: NSObject {
             if auth == .denied || auth == .restricted {
                 self.mutateSnapshot { snap in
                     snap.transportState = .permissionRequired
+                    #if os(macOS)
+                    snap.statusNote = "Allow Bluetooth in System Settings -> Privacy & Security -> Bluetooth to use Nearby Shift Chat."
+                    #else
                     snap.statusNote = "Allow Bluetooth in iPhone Settings to use Nearby Shift Chat."
+                    #endif
                 }
                 return
             }
@@ -142,6 +148,8 @@ final class BleMeshManager: NSObject {
 
             self.mutateSnapshot { snap in
                 snap.transportState = .off
+                snap.centralLinks = 0
+                snap.peripheralSubscribers = 0
                 snap.peers = []
                 snap.statusNote = nil
             }
@@ -266,24 +274,48 @@ final class BleMeshManager: NSObject {
     }
 
     private func broadcastPacketLocked(_ packet: BitchatPacket) {
-        let frames = BitchatPacketCodec.splitIntoFrames(packet)
-        for frame in frames {
-            if let serverChar = serverCharacteristic,
-               let peripheralMgr = peripheralManager,
-               peripheralMgr.state == .poweredOn,
-               !subscribedCentrals.isEmpty {
+        // 1. Peripheral -> Subscribed Centrals (sized to minimum negotiated MTU across subscribers)
+        if let serverChar = serverCharacteristic,
+           let peripheralMgr = peripheralManager,
+           peripheralMgr.state == .poweredOn,
+           !subscribedCentrals.isEmpty {
+            let minUpdateLen = subscribedCentrals.values
+                .map { $0.maximumUpdateValueLength }
+                .filter { $0 >= 48 }
+                .min() ?? BitchatWireSpec.defaultMaxFrameBytes
+            let notifyBudget = max(48, min(BitchatWireSpec.defaultMaxFrameBytes, minUpdateLen))
+            let notifyFrames = BitchatPacketCodec.splitIntoFrames(packet, maxFrameBytes: notifyBudget)
+            for frame in notifyFrames {
                 let sent = peripheralMgr.updateValue(frame, for: serverChar, onSubscribedCentrals: nil)
                 if !sent && pendingNotifyFrames.count < 48 {
                     pendingNotifyFrames.append(frame)
                 }
             }
+        }
 
-            for (id, peripheral) in discoveredPeripherals where peripheral.state == .connected {
-                guard let remoteChar = peerCharacteristics[id] else { continue }
-                let writeType: CBCharacteristicWriteType = remoteChar.properties.contains(.writeWithoutResponse)
-                    ? .withoutResponse
-                    : .withResponse
+        // 2. Central -> Connected Peripherals (prefer .withResponse for guaranteed Android/Windows ATT delivery)
+        for (id, peripheral) in discoveredPeripherals where peripheral.state == .connected {
+            guard let remoteChar = peerCharacteristics[id] else { continue }
+            let writeType: CBCharacteristicWriteType = remoteChar.properties.contains(.write)
+                ? .withResponse
+                : .withoutResponse
+            let peerLimit = peripheral.maximumWriteValueLength(for: writeType)
+            let writeBudget = max(48, min(BitchatWireSpec.defaultMaxFrameBytes, peerLimit >= 48 ? peerLimit : BitchatWireSpec.defaultMaxFrameBytes))
+            let writeFrames = BitchatPacketCodec.splitIntoFrames(packet, maxFrameBytes: writeBudget)
+            for frame in writeFrames {
                 peripheral.writeValue(frame, for: remoteChar, type: writeType)
+            }
+        }
+    }
+
+    private func publishLinkCountsLocked() {
+        let outLinks = peerCharacteristics.count
+        let subCount = subscribedCentrals.count
+        mutateSnapshot { snap in
+            snap.centralLinks = outLinks
+            snap.peripheralSubscribers = subCount
+            if snap.transportState == .active {
+                snap.statusNote = "Active as \(self.localHandle) • 2-Way BLE (\(outLinks) out / \(subCount) sub)"
             }
         }
     }
@@ -413,7 +445,11 @@ extension BleMeshManager: CBCentralManagerDelegate {
         case .unauthorized:
             mutateSnapshot { snap in
                 snap.transportState = .permissionRequired
+                #if os(macOS)
+                snap.statusNote = "Allow Bluetooth in System Settings -> Privacy & Security -> Bluetooth to use Nearby Shift Chat."
+                #else
                 snap.statusNote = "Allow Bluetooth in iPhone Settings to use Nearby Shift Chat."
+                #endif
             }
         case .unsupported:
             mutateSnapshot { snap in
@@ -452,6 +488,7 @@ extension BleMeshManager: CBCentralManagerDelegate {
     ) {
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
+        publishLinkCountsLocked()
     }
 
     func centralManager(
@@ -461,6 +498,7 @@ extension BleMeshManager: CBCentralManagerDelegate {
     ) {
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
+        publishLinkCountsLocked()
     }
 }
 
@@ -483,7 +521,30 @@ extension BleMeshManager: CBPeripheralDelegate {
         for char in chars where char.uuid == characteristicUUID {
             peerCharacteristics[peripheral.identifier] = char
             peripheral.setNotifyValue(true, for: char)
+            publishLinkCountsLocked()
             sendAnnounceLocked()
+        }
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral,
+        didUpdateNotificationStateFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        guard error == nil, characteristic.uuid == characteristicUUID, characteristic.isNotifying else {
+            return
+        }
+        sendAnnounceLocked()
+    }
+
+    func peripheral(
+        _ peripheral: CBPeripheral,
+        didWriteValueFor characteristic: CBCharacteristic,
+        error: Error?
+    ) {
+        if error != nil, characteristic.uuid == characteristicUUID {
+            // Peer link errored; disconnect so scanner cleanly reconnects
+            centralManager?.cancelPeripheralConnection(peripheral)
         }
     }
 
@@ -530,7 +591,8 @@ extension BleMeshManager: CBPeripheralManagerDelegate {
         central: CBCentral,
         didSubscribeTo characteristic: CBCharacteristic
     ) {
-        subscribedCentrals.insert(central.identifier)
+        subscribedCentrals[central.identifier] = central
+        publishLinkCountsLocked()
         sendAnnounceLocked()
     }
 
@@ -539,7 +601,8 @@ extension BleMeshManager: CBPeripheralManagerDelegate {
         central: CBCentral,
         didUnsubscribeFrom characteristic: CBCharacteristic
     ) {
-        subscribedCentrals.remove(central.identifier)
+        subscribedCentrals.removeValue(forKey: central.identifier)
+        publishLinkCountsLocked()
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {

@@ -113,8 +113,13 @@ struct ShiftAndInfoView: View {
                 Button {
                     Task { await viewModel.requestNotificationPermission() }
                 } label: {
+                    #if os(macOS)
+                    Label("Enable Mac Notifications", systemImage: "bell.badge")
+                        .frame(maxWidth: .infinity)
+                    #else
                     Label("Enable iPhone Notifications", systemImage: "bell.badge")
                         .frame(maxWidth: .infinity)
+                    #endif
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -181,7 +186,9 @@ struct ShiftAndInfoView: View {
                 .foregroundColor(.secondary)
 
             TextField("Booking # (e.g. 20260610163)", text: $newBooking)
+                #if os(iOS)
                 .keyboardType(.numberPad)
+                #endif
                 .padding(10)
                 .background(palette.cardAltBg)
                 .cornerRadius(10)
@@ -249,7 +256,7 @@ struct ShiftAndInfoView: View {
         ) {
             Text("Cook County Release Monitor is an independent community support tool built for volunteers and families waiting outside 2700 S. California Ave (Division 5). It is NOT affiliated with, endorsed by, or operated by the Cook County Sheriff's Office or any government entity.")
                 .font(.caption)
-            Text("All status data is read directly from the public Cook County Sheriff's Office Detainee Discharge Tracker. Zero personal data is collected; watchlists and observation history stay strictly on your iPhone. Optional Nearby Bluetooth Chat (off by default) uses ephemeral shift IDs and never transmits watchlists.")
+            Text("All status data is read directly from the public Cook County Sheriff's Office Detainee Discharge Tracker. Zero personal data is collected; watchlists and observation history stay strictly on this device. Optional Nearby Bluetooth Chat (off by default) uses ephemeral shift IDs and never transmits watchlists.")
                 .font(.caption)
                 .foregroundColor(.secondary)
             Divider()

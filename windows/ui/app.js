@@ -958,7 +958,15 @@ function renderNearbyTab(data) {
   const rolePill = document.getElementById("mesh-role-pill");
   if (active) {
     rolePill.className = "pill pill-imm";
-    rolePill.textContent = mesh.peripheralRoleActive ? "Central + Peripheral BLE" : "Central BLE Scanner";
+    const cl = mesh.centralLinks || 0;
+    const ps = mesh.peripheralSubscribers || 0;
+    rolePill.textContent =
+      (mesh.peripheralRoleActive ? "2-Way BLE" : "Central BLE") +
+      " (" +
+      cl +
+      " out / " +
+      ps +
+      " sub)";
   } else if (mesh.transportState === "BLUETOOTH_DISABLED") {
     rolePill.className = "pill pill-nogo";
     rolePill.textContent = "Bluetooth Radio OFF";

@@ -340,7 +340,9 @@ struct QueueView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.secondary)
                 TextField("Search Booking # (e.g. 20260610163)", text: $viewModel.searchQuery)
+                    #if os(iOS)
                     .keyboardType(.numbersAndPunctuation)
+                    #endif
                     .submitLabel(.search)
                     .focused($searchFocused)
                     .onSubmit { searchFocused = false }

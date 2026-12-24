@@ -103,7 +103,7 @@ struct ShiftMeshView: View {
                         .foregroundColor(isActive ? palette.activeFg : .primary)
                     Text(
                         isActive
-                            ? "\(mesh.peers.count) nearby • You: \(mesh.localHandle)"
+                            ? "\(mesh.peers.count) nearby • 2-Way BLE (\(mesh.centralLinks) out / \(mesh.peripheralSubscribers) sub) • You: \(mesh.localHandle)"
                             : "Off by default • Bitchat Bluetooth mesh"
                     )
                     .font(.caption)
@@ -141,7 +141,7 @@ struct ShiftMeshView: View {
                 Button {
                     viewModel.shareCurrentBoardToMesh()
                 } label: {
-                    Label("Relay Live Board Summary to Nearby Phones", systemImage: "square.and.arrow.up")
+                    Label("Relay Live Board Summary to Nearby Devices", systemImage: "square.and.arrow.up")
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -238,7 +238,7 @@ struct ShiftMeshView: View {
     }
 
     private var emptyListeningCard: some View {
-        Text("Listening for nearby Cook Release Monitor and Bitchat phones (~30–100m via BLE mesh). Tap a quick check-in above or say hi below.")
+        Text("Listening for nearby Cook Release Monitor and Bitchat devices — Android, iPhone, Windows, and Mac (~30–100m via BLE mesh). Tap a quick check-in above or say hi below.")
             .font(.footnote)
             .foregroundColor(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -297,7 +297,7 @@ struct ShiftMeshView: View {
             backgroundColor: palette.cardAltBg,
             borderColor: palette.border
         ) {
-            Text("Nearby Bluetooth messages are public to anyone within Bluetooth range. Never share private names or case details here. Your pinned Watchlist and notes stay strictly on your iPhone and are never broadcast.")
+            Text("Nearby Bluetooth messages are public to anyone within Bluetooth range. Never share private names or case details here. Your pinned Watchlist and notes stay strictly on this device and are never broadcast.")
                 .font(.caption)
                 .foregroundColor(.secondary)
         }

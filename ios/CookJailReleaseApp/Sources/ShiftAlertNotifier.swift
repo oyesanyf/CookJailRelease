@@ -4,7 +4,12 @@ import CookJailReleaseCore
 
 @MainActor
 final class ShiftAlertNotifier {
+    private var canUseNotifications: Bool {
+        Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
+    }
+
     func requestAuthorization() async -> Bool {
+        guard canUseNotifications else { return false }
         do {
             return try await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .sound, .badge])
@@ -14,6 +19,7 @@ final class ShiftAlertNotifier {
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
+        guard canUseNotifications else { return .notDetermined }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return settings.authorizationStatus
     }
@@ -129,6 +135,7 @@ final class ShiftAlertNotifier {
     }
 
     private func postNotification(id: String, title: String, body: String) async {
+        guard canUseNotifications else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

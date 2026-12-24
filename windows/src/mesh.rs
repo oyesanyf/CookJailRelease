@@ -814,6 +814,8 @@ pub struct MeshUiSnapshot {
     pub local_handle: String,
     pub local_peer_id_hex: String,
     pub peripheral_role_active: bool,
+    pub central_links: usize,
+    pub peripheral_subscribers: usize,
     pub peers: Vec<MeshPeer>,
     pub messages: Vec<MeshShiftMessage>,
     pub latest_relayed_summary: Option<MeshQueueSummary>,
@@ -824,6 +826,8 @@ pub struct MeshUiSnapshot {
 struct MeshInner {
     transport_state: MeshTransportState,
     peripheral_role_active: bool,
+    central_links: usize,
+    peripheral_subscribers: usize,
     status_note: Option<String>,
     deduplicator: MeshPacketDeduplicator,
     reassembler: MeshFragmentReassembler,
@@ -832,7 +836,7 @@ struct MeshInner {
     muted_peers: HashSet<String>,
     latest_relayed_summary: Option<MeshQueueSummary>,
     last_snapshot_broadcast_ms: i64,
-    outbound_tx: Option<tokio::sync::mpsc::Sender<Vec<Vec<u8>>>>,
+    outbound_tx: Option<tokio::sync::mpsc::Sender<BitchatPacket>>,
     stop_tx: Option<tokio::sync::watch::Sender<bool>>,
 }
 
@@ -855,6 +859,8 @@ impl MeshController {
             inner: Mutex::new(MeshInner {
                 transport_state: MeshTransportState::Off,
                 peripheral_role_active: false,
+                central_links: 0,
+                peripheral_subscribers: 0,
                 status_note: None,
                 deduplicator: MeshPacketDeduplicator::new(512),
                 reassembler: MeshFragmentReassembler::new(32, 30_000),
@@ -892,6 +898,8 @@ impl MeshController {
             local_handle: self.local_handle.clone(),
             local_peer_id_hex: self.local_peer_id_hex.clone(),
             peripheral_role_active: guard.peripheral_role_active,
+            central_links: guard.central_links,
+            peripheral_subscribers: guard.peripheral_subscribers,
             peers,
             messages: guard.messages.iter().cloned().collect(),
             latest_relayed_summary: guard.latest_relayed_summary.clone(),
@@ -907,7 +915,7 @@ impl MeshController {
                 return;
             }
         }
-        let (out_tx, out_rx) = tokio::sync::mpsc::channel::<Vec<Vec<u8>>>(64);
+        let (out_tx, out_rx) = tokio::sync::mpsc::channel::<BitchatPacket>(64);
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
 
         {
@@ -928,6 +936,8 @@ impl MeshController {
         guard.outbound_tx = None;
         guard.transport_state = MeshTransportState::Off;
         guard.peripheral_role_active = false;
+        guard.central_links = 0;
+        guard.peripheral_subscribers = 0;
         guard.peers.clear();
         guard.reassembler.clear();
         guard.status_note = None;
@@ -944,12 +954,37 @@ impl MeshController {
         guard.peripheral_role_active = peripheral_active;
         guard.status_note = note;
         if state != MeshTransportState::Active {
+            guard.central_links = 0;
+            guard.peripheral_subscribers = 0;
             guard.outbound_tx = None;
             guard.stop_tx = None;
         }
     }
 
-    pub fn build_announce_frames(&self) -> Vec<Vec<u8>> {
+    pub fn update_link_counts(&self, central_links: usize, peripheral_subscribers: usize) {
+        let mut guard = self.inner.lock().unwrap();
+        if guard.transport_state != MeshTransportState::Active {
+            return;
+        }
+        if guard.central_links == central_links
+            && guard.peripheral_subscribers == peripheral_subscribers
+        {
+            return;
+        }
+        guard.central_links = central_links;
+        guard.peripheral_subscribers = peripheral_subscribers;
+        let mode = if guard.peripheral_role_active {
+            "Central + Peripheral BLE"
+        } else {
+            "Central BLE"
+        };
+        guard.status_note = Some(format!(
+            "Active as {} • {} • {} outbound link(s), {} subscriber(s)",
+            self.local_handle, mode, central_links, peripheral_subscribers
+        ));
+    }
+
+    pub fn build_announce_packet(&self) -> BitchatPacket {
         let packet = BitchatPacket {
             version: PROTOCOL_VERSION,
             msg_type: TYPE_ANNOUNCE,
@@ -964,7 +999,15 @@ impl MeshController {
         if let Ok(mut guard) = self.inner.lock() {
             guard.deduplicator.mark_if_new(&packet.dedup_key());
         }
-        split_into_frames(&packet, DEFAULT_MAX_FRAME_BYTES)
+        packet
+    }
+
+    pub fn enqueue_announce(&self) {
+        let pkt = self.build_announce_packet();
+        let tx_opt = self.inner.lock().ok().and_then(|g| g.outbound_tx.clone());
+        if let Some(tx) = tx_opt {
+            let _ = tx.try_send(pkt);
+        }
     }
 
     pub fn prune_stale_peers(&self) {
@@ -994,7 +1037,6 @@ impl MeshController {
             is_compressed: false,
         };
         let dedup = packet.dedup_key();
-        let frames = split_into_frames(&packet, DEFAULT_MAX_FRAME_BYTES);
 
         let tx_opt = {
             let mut guard = self.inner.lock().unwrap();
@@ -1018,7 +1060,7 @@ impl MeshController {
         };
 
         if let Some(tx) = tx_opt {
-            let _ = tx.try_send(frames);
+            let _ = tx.try_send(packet);
         }
         true
     }
@@ -1042,7 +1084,6 @@ impl MeshController {
             is_compressed: false,
         };
         let dedup = packet.dedup_key();
-        let frames = split_into_frames(&packet, DEFAULT_MAX_FRAME_BYTES);
 
         let tx_opt = {
             let mut guard = self.inner.lock().unwrap();
@@ -1059,7 +1100,7 @@ impl MeshController {
         };
 
         if let Some(tx) = tx_opt {
-            let _ = tx.try_send(frames);
+            let _ = tx.try_send(packet);
         }
         true
     }
@@ -1082,13 +1123,19 @@ impl MeshController {
         guard.messages.clear();
     }
 
+    #[cfg(test)]
+    pub fn attach_test_outbound_channel(&self, tx: tokio::sync::mpsc::Sender<BitchatPacket>) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.outbound_tx = Some(tx);
+    }
+
     pub fn handle_incoming_frame(&self, bytes: &[u8], rssi: i32) {
         let Some(raw_packet) = decode_packet(bytes) else {
             return;
         };
         let now_ms = Utc::now().timestamp_millis();
 
-        let relay_out: Option<(tokio::sync::mpsc::Sender<Vec<Vec<u8>>>, Vec<Vec<u8>>)> = {
+        let relay_out: Option<(tokio::sync::mpsc::Sender<BitchatPacket>, BitchatPacket)> = {
             let mut guard = self.inner.lock().unwrap();
             let Some(packet) = guard.reassembler.ingest(raw_packet, now_ms) else {
                 return;
@@ -1173,15 +1220,14 @@ impl MeshController {
             if let (Some(relayed), Some(tx)) =
                 (packet.with_decremented_ttl(), guard.outbound_tx.clone())
             {
-                let frames = split_into_frames(&relayed, DEFAULT_MAX_FRAME_BYTES);
-                Some((tx, frames))
+                Some((tx, relayed))
             } else {
                 None
             }
         };
 
-        if let Some((tx, frames)) = relay_out {
-            let _ = tx.try_send(frames);
+        if let Some((tx, relayed)) = relay_out {
+            let _ = tx.try_send(relayed);
         }
     }
 }

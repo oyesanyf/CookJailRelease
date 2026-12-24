@@ -13,6 +13,7 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
@@ -511,13 +512,28 @@ class BleMeshService(private val context: Context) {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             val addr = gatt.device?.address ?: return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                runCatching { gatt.requestMtu(247) }
-                runCatching { gatt.discoverServices() }
+                // Serialize GATT ops strictly: negotiate MTU first, then discoverServices in onMtuChanged
+                val mtuStarted = runCatching { gatt.requestMtu(247) }.getOrDefault(false)
+                if (!mtuStarted) {
+                    runCatching { gatt.discoverServices() }
+                } else {
+                    scope.launch {
+                        delay(1500L)
+                        if (connectedGatts.containsKey(addr) && !peerCharacteristics.containsKey(addr)) {
+                            runCatching { gatt.discoverServices() }
+                        }
+                    }
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 connectedGatts.remove(addr)
                 peerCharacteristics.remove(addr)
                 runCatching { gatt.close() }
             }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            runCatching { gatt.discoverServices() }
         }
 
         @SuppressLint("MissingPermission")
@@ -530,18 +546,34 @@ class BleMeshService(private val context: Context) {
             runCatching { gatt.setCharacteristicNotification(char, true) }
             val cccd = char.getDescriptor(BitchatWireSpec.CCCD_UUID)
             if (cccd != null) {
-                runCatching {
+                val wrote = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                            BluetoothStatusCodes.SUCCESS
                     } else {
                         @Suppress("DEPRECATION")
                         cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                         @Suppress("DEPRECATION")
                         gatt.writeDescriptor(cccd)
                     }
+                }.getOrDefault(false)
+                if (!wrote) {
+                    sendAnnounce()
                 }
+            } else {
+                sendAnnounce()
             }
-            sendAnnounce()
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            if (descriptor.uuid == BitchatWireSpec.CCCD_UUID) {
+                sendAnnounce()
+            }
         }
 
         override fun onCharacteristicChanged(
