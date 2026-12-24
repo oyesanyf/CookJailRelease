@@ -900,13 +900,6 @@ impl MeshController {
         }
     }
 
-    pub fn latest_relayed_summary(&self) -> Option<MeshQueueSummary> {
-        self.inner
-            .lock()
-            .ok()
-            .and_then(|g| g.latest_relayed_summary.clone())
-    }
-
     pub fn start_mesh(self: &Arc<Self>) {
         {
             let guard = self.inner.lock().unwrap();

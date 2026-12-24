@@ -534,17 +534,31 @@ mod tests {
         assert!(dedup.mark_if_new(&pkt.dedup_key()));
         assert!(!dedup.mark_if_new(&relayed.dedup_key()));
 
-        // MTU fragmentation + reassembly
-        let frames = split_into_frames(&pkt, 90);
-        assert!(frames.len() >= 2);
+        // MTU fragmentation + reassembly using high-entropy incompressible payload (> 240 bytes)
+        let incompressible: Vec<u8> = (0..240u16)
+            .map(|i| ((i.wrapping_mul(131) ^ (i >> 3).wrapping_mul(17)) & 0xFF) as u8)
+            .collect();
+        let big_pkt = BitchatPacket {
+            version: PROTOCOL_VERSION,
+            msg_type: TYPE_MESSAGE,
+            ttl: DEFAULT_TTL,
+            timestamp_ms: 1_798_084_000_500,
+            sender_id: sender,
+            recipient_id: None,
+            payload: incompressible.clone(),
+            signature: None,
+            is_compressed: false,
+        };
+        let frames = split_into_frames(&big_pkt, 90);
+        assert!(frames.len() >= 3);
         let mut reassembler = MeshFragmentReassembler::new(8, 30_000);
         let mut assembled = None;
         for f in frames {
             let fp = decode_packet(&f).unwrap();
-            assembled = reassembler.ingest(fp, 1_798_084_000_000);
+            assembled = reassembler.ingest(fp, 1_798_084_000_500);
         }
         let final_pkt = assembled.expect("reassembled packet");
-        assert_eq!(final_pkt.payload, pkt.payload);
+        assert_eq!(final_pkt.payload, incompressible);
     }
 
     #[test]
