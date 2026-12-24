@@ -23,6 +23,8 @@ struct BridgeHealthResponse {
     ok: bool,
     mode: String,
     version: String,
+    #[serde(default)]
+    pid: u32,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -128,6 +130,7 @@ async fn handle_health() -> Json<BridgeHealthResponse> {
         ok: true,
         mode: "user-session-ble-bridge".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        pid: std::process::id(),
     })
 }
 
@@ -216,15 +219,144 @@ pub async fn probe_ble_bridge_version(port: u16) -> Option<String> {
     }
 }
 
+/// Looks up the owning process ID listening on `127.0.0.1:<port>` via Win32 `GetExtendedTcpTable`.
+/// Used as a surgical fallback when upgrading from older v1.3.4/v1.3.5 bridges that lacked `/api/ble/shutdown`.
+#[cfg(windows)]
+pub fn find_loopback_listener_pid(port: u16) -> Option<u32> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER,
+    };
+
+    const AF_INET_U32: u32 = 2;
+    const WIN32_NO_ERROR: u32 = 0;
+    const WIN32_ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    let loopback_net = u32::from_ne_bytes([127, 0, 0, 1]);
+    let mut size: u32 = 0;
+    let rc = unsafe {
+        GetExtendedTcpTable(
+            None,
+            &mut size,
+            false,
+            AF_INET_U32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        )
+    };
+    if rc != WIN32_ERROR_INSUFFICIENT_BUFFER || size == 0 {
+        return None;
+    }
+
+    // Allocate aligned buffer sized for MIB_TCPTABLE_OWNER_PID + rows
+    let mut buf = vec![0u64; (size as usize + 7) / 8 + 4];
+    let mut buf_size = (buf.len() * 8) as u32;
+    let rc2 = unsafe {
+        GetExtendedTcpTable(
+            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+            &mut buf_size,
+            false,
+            AF_INET_U32,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        )
+    };
+    if rc2 != WIN32_NO_ERROR {
+        return None;
+    }
+
+    let table_ptr = buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID;
+    let num_entries = unsafe { (*table_ptr).dwNumEntries } as usize;
+    let rows_base = unsafe { core::ptr::addr_of!((*table_ptr).table) as *const MIB_TCPROW_OWNER_PID };
+    let max_rows = (buf_size as usize)
+        .saturating_sub(core::mem::size_of::<u32>())
+        / core::mem::size_of::<MIB_TCPROW_OWNER_PID>();
+    let count = num_entries.min(max_rows);
+
+    for i in 0..count {
+        let row = unsafe { *rows_base.add(i) };
+        let local_port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+        if row.dwLocalAddr == loopback_net && local_port == port {
+            return Some(row.dwOwningPid);
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn find_loopback_listener_pid(_port: u16) -> Option<u32> {
+    None
+}
+
+/// Surgically terminates a stale `cook-jail-release-windows.exe` bridge process holding `127.0.0.1:<port>`
+/// when graceful `/api/ble/shutdown` is unavailable (e.g., upgrading from v1.3.4/v1.3.5).
+/// Never touches our own PID or any unrelated executable.
+#[cfg(windows)]
+fn terminate_stale_ble_bridge_on_port(port: u16) -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
+    };
+
+    let Some(pid) = find_loopback_listener_pid(port) else {
+        return false;
+    };
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+    let Ok(handle) = (unsafe { OpenProcess(access, false, pid) }) else {
+        return false;
+    };
+
+    let mut terminated = false;
+    let mut name_buf = vec![0u16; 1024];
+    let mut name_len = name_buf.len() as u32;
+    let query_ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(name_buf.as_mut_ptr()),
+            &mut name_len,
+        )
+        .is_ok()
+    };
+    if query_ok && name_len > 0 {
+        let path_str = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let lower = path_str.to_ascii_lowercase();
+        if lower.ends_with("\\cook-jail-release-windows.exe")
+            || lower.ends_with("/cook-jail-release-windows.exe")
+        {
+            if unsafe { TerminateProcess(handle, 0).is_ok() } {
+                let _ = unsafe { WaitForSingleObject(handle, 2_000) };
+                terminated = true;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(handle) };
+    terminated
+}
+
+#[cfg(not(windows))]
+fn terminate_stale_ble_bridge_on_port(_port: u16) -> bool {
+    false
+}
+
 /// Ensures the hidden User-Session BLE Companion Bridge matching the current version is running
 /// in the logged-in user's session. If an older bridge from a previous MSI install is still running,
-/// gracefully shuts it down first so its GattServiceProvider is released cleanly before relaunch.
+/// gracefully shuts it down via `/api/ble/shutdown` — and falls back to surgical Win32 termination
+/// when upgrading from v1.3.4/v1.3.5 (which lacked `/api/ble/shutdown`) so its WinRT
+/// GattServiceProvider and port 47391 are guaranteed to be released before launching the new version.
 pub async fn ensure_ble_bridge_running(port: u16) {
     if let Some(running_version) = probe_ble_bridge_version(port).await {
         if running_version == env!("CARGO_PKG_VERSION") {
             return;
         }
-        // Gracefully retire older bridge so it releases WinRT GattServiceProvider & port 47391
+        // 1. Try graceful shutdown (supported in >= v1.3.6)
         if let Ok(client) = reqwest::Client::builder()
             .connect_timeout(Duration::from_millis(300))
             .timeout(Duration::from_millis(800))
@@ -234,10 +366,21 @@ pub async fn ensure_ble_bridge_running(port: u16) {
                 .post(format!("http://127.0.0.1:{port}/api/ble/shutdown"))
                 .send()
                 .await;
-            for _ in 0..10 {
+            for _ in 0..8 {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 if probe_ble_bridge_version(port).await.is_none() {
                     break;
+                }
+            }
+        }
+        // 2. Fallback for legacy v1.3.4/v1.3.5 bridges that lacked /api/ble/shutdown (404)
+        if probe_ble_bridge_version(port).await.is_some() {
+            if terminate_stale_ble_bridge_on_port(port) {
+                for _ in 0..8 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    if probe_ble_bridge_version(port).await.is_none() {
+                        break;
+                    }
                 }
             }
         }
@@ -255,9 +398,9 @@ pub async fn ensure_ble_bridge_running(port: u16) {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     if cmd.spawn().is_ok() {
-        for _ in 0..6 {
+        for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(150)).await;
-            if probe_ble_bridge_version(port).await.is_some() {
+            if probe_ble_bridge_version(port).await.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
                 break;
             }
         }

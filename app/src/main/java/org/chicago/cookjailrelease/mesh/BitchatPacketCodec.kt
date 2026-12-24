@@ -245,7 +245,7 @@ object BitchatPacketCodec {
         if (full.size <= maxFrameBytes) return listOf(full)
 
         val fragmentOverhead = FIXED_HEADER_LEN + BitchatWireSpec.SENDER_ID_LEN + 2 + 8 // 8B frag header
-        val chunkBudget = (maxFrameBytes - fragmentOverhead).coerceAtLeast(24)
+        val chunkBudget = (maxFrameBytes - fragmentOverhead).coerceAtLeast(8)
         val totalChunks = (full.size + chunkBudget - 1) / chunkBudget
         val transferId = ((packet.timestampMs xor full.size.toLong()).toInt() and 0x7FFFFFFF)
 

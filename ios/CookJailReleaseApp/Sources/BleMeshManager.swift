@@ -50,6 +50,7 @@ final class BleMeshManager: NSObject {
     private var pendingNotifyFrames: [Data] = []
     private var lastConnectFailureMs: [UUID: Int64] = [:]
     private var serviceDiscoveryRetries: [UUID: Int] = [:]
+    private var consecutiveWriteFailures: [UUID: Int] = [:]
     private var currentSnapshot: MeshUiSnapshot
 
     var onStateChange: ((MeshUiSnapshot) -> Void)?
@@ -147,6 +148,7 @@ final class BleMeshManager: NSObject {
             self.pendingNotifyFrames.removeAll()
             self.lastConnectFailureMs.removeAll()
             self.serviceDiscoveryRetries.removeAll()
+            self.consecutiveWriteFailures.removeAll()
             self.peerMap.removeAll()
             self.reassembler.clear()
 
@@ -285,9 +287,9 @@ final class BleMeshManager: NSObject {
            !subscribedCentrals.isEmpty {
             let minUpdateLen = subscribedCentrals.values
                 .map { $0.maximumUpdateValueLength }
-                .filter { $0 >= 48 }
+                .filter { $0 >= 38 }
                 .min() ?? BitchatWireSpec.defaultMaxFrameBytes
-            let notifyBudget = max(48, min(BitchatWireSpec.defaultMaxFrameBytes, minUpdateLen))
+            let notifyBudget = max(38, min(BitchatWireSpec.defaultMaxFrameBytes, minUpdateLen))
             let notifyFrames = BitchatPacketCodec.splitIntoFrames(packet, maxFrameBytes: notifyBudget)
             for frame in notifyFrames {
                 let sent = peripheralMgr.updateValue(frame, for: serverChar, onSubscribedCentrals: nil)
@@ -304,7 +306,7 @@ final class BleMeshManager: NSObject {
                 ? .withResponse
                 : .withoutResponse
             let peerLimit = peripheral.maximumWriteValueLength(for: writeType)
-            let writeBudget = max(48, min(BitchatWireSpec.defaultMaxFrameBytes, peerLimit >= 48 ? peerLimit : BitchatWireSpec.defaultMaxFrameBytes))
+            let writeBudget = max(38, min(BitchatWireSpec.defaultMaxFrameBytes, peerLimit >= 38 ? peerLimit : BitchatWireSpec.defaultMaxFrameBytes))
             let writeFrames = BitchatPacketCodec.splitIntoFrames(packet, maxFrameBytes: writeBudget)
             for frame in writeFrames {
                 peripheral.writeValue(frame, for: remoteChar, type: writeType)
@@ -502,6 +504,7 @@ extension BleMeshManager: CBCentralManagerDelegate {
         guard isRunning else { return }
         lastConnectFailureMs.removeValue(forKey: peripheral.identifier)
         serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
+        consecutiveWriteFailures.removeValue(forKey: peripheral.identifier)
         peripheral.delegate = self
         peripheral.discoverServices([serviceUUID])
     }
@@ -515,6 +518,7 @@ extension BleMeshManager: CBCentralManagerDelegate {
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
         serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
+        consecutiveWriteFailures.removeValue(forKey: peripheral.identifier)
         publishLinkCountsLocked()
     }
 
@@ -529,6 +533,7 @@ extension BleMeshManager: CBCentralManagerDelegate {
         discoveredPeripherals.removeValue(forKey: peripheral.identifier)
         peerCharacteristics.removeValue(forKey: peripheral.identifier)
         serviceDiscoveryRetries.removeValue(forKey: peripheral.identifier)
+        consecutiveWriteFailures.removeValue(forKey: peripheral.identifier)
         publishLinkCountsLocked()
     }
 }
@@ -598,9 +603,16 @@ extension BleMeshManager: CBPeripheralDelegate {
         didWriteValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
-        if error != nil, characteristic.uuid == characteristicUUID {
-            // Peer link errored; disconnect so scanner cleanly reconnects
-            centralManager?.cancelPeripheralConnection(peripheral)
+        guard characteristic.uuid == characteristicUUID else { return }
+        if error != nil {
+            let fails = consecutiveWriteFailures[peripheral.identifier, default: 0] + 1
+            consecutiveWriteFailures[peripheral.identifier] = fails
+            if fails >= 3 {
+                // Sustained peer link failure; disconnect so scanner cleanly reconnects
+                centralManager?.cancelPeripheralConnection(peripheral)
+            }
+        } else {
+            consecutiveWriteFailures[peripheral.identifier] = 0
         }
     }
 
@@ -679,10 +691,11 @@ extension BleMeshManager: CBPeripheralManagerDelegate {
                 var assembled = Data()
                 for req in sorted {
                     guard let chunk = req.value, !chunk.isEmpty else { continue }
+                    let end = req.offset + chunk.count
+                    guard req.offset >= 0, end <= 8192 else { continue }
                     if req.offset == assembled.count {
                         assembled.append(chunk)
                     } else if req.offset < assembled.count {
-                        let end = req.offset + chunk.count
                         if end > assembled.count {
                             assembled.append(contentsOf: [UInt8](repeating: 0, count: end - assembled.count))
                         }

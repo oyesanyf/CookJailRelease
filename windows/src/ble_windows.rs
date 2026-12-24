@@ -1,4 +1,4 @@
-use crate::mesh::{BitchatPacket, MeshController, MeshTransportState};
+use crate::mesh::{BitchatPacket, MeshController, MeshTransportState, OutboundMeshPacket};
 use std::sync::{Arc, Condvar, Mutex};
 
 struct DoneGuard(Arc<(Mutex<bool>, Condvar)>);
@@ -16,7 +16,7 @@ impl Drop for DoneGuard {
 #[cfg(windows)]
 pub fn spawn_ble_transport(
     controller: Arc<MeshController>,
-    mut outbound_rx: tokio::sync::mpsc::Receiver<BitchatPacket>,
+    mut outbound_rx: tokio::sync::mpsc::Receiver<OutboundMeshPacket>,
     stop_rx: tokio::sync::watch::Receiver<bool>,
     done_signal: Arc<(Mutex<bool>, Condvar)>,
 ) {
@@ -26,11 +26,12 @@ pub fn spawn_ble_transport(
     };
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
-    use windows::core::{IInspectable, GUID};
+    use windows::core::{IInspectable, RuntimeType, GUID};
     use windows::Devices::Bluetooth::Advertisement::{
         BluetoothLEAdvertisement, BluetoothLEAdvertisementDataTypes, BluetoothLEAdvertisementFilter,
         BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementType,
-        BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode,
+        BluetoothLEAdvertisementWatcher, BluetoothLEAdvertisementWatcherStatus,
+        BluetoothLEScanningMode,
     };
     use windows::Devices::Bluetooth::GenericAttributeProfile::{
         GattCharacteristic, GattCharacteristicProperties,
@@ -46,9 +47,58 @@ pub fn spawn_ble_transport(
         BluetoothError, BluetoothLEDevice,
     };
     use windows::Devices::Radios::{Radio, RadioKind, RadioState};
-    use windows::Foundation::TypedEventHandler;
+    use windows::Foundation::{AsyncStatus, IAsyncOperation, TypedEventHandler};
     use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    /// Awaits a WinRT IAsyncOperation while honoring `stop_rx` and a hard timeout so toggling
+    /// Nearby Chat OFF or shutting down the bridge cancels in-flight GATT operations in <= 25ms.
+    fn wait_async_cancellable<T: RuntimeType + 'static>(
+        op: IAsyncOperation<T>,
+        stop_rx: &tokio::sync::watch::Receiver<bool>,
+        timeout: Duration,
+    ) -> Result<T, String> {
+        let start = Instant::now();
+        loop {
+            match op.Status() {
+                Ok(AsyncStatus::Started) => {
+                    if *stop_rx.borrow() {
+                        let _ = op.Cancel();
+                        return Err("cancelled".to_string());
+                    }
+                    if start.elapsed() >= timeout {
+                        let _ = op.Cancel();
+                        return Err("timeout".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Ok(_) => break,
+                Err(e) => return Err(format!("{e:?}")),
+            }
+        }
+        op.GetResults().map_err(|e| format!("{e:?}"))
+    }
+
+    /// Stops the WinRT advertisement watcher and waits until its OS status reaches Stopped/Aborted
+    /// (Microsoft WinRT guidance: watcher.Stop() is asynchronous; connecting while Stopping causes Unreachable).
+    fn stop_watcher_and_wait(
+        watcher: &BluetoothLEAdvertisementWatcher,
+        stop_rx: &tokio::sync::watch::Receiver<bool>,
+    ) {
+        let _ = watcher.Stop();
+        let deadline = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < deadline {
+            if *stop_rx.borrow() {
+                break;
+            }
+            match watcher.Status() {
+                Ok(BluetoothLEAdvertisementWatcherStatus::Stopped)
+                | Ok(BluetoothLEAdvertisementWatcherStatus::Aborted)
+                | Ok(BluetoothLEAdvertisementWatcherStatus::Created) => break,
+                _ => std::thread::sleep(Duration::from_millis(30)),
+            }
+        }
+    }
 
     fn format_bt_error(err: BluetoothError) -> &'static str {
         match err {
@@ -114,27 +164,36 @@ pub fn spawn_ble_transport(
     /// Writes a Bitchat frame to a connected remote GATT characteristic.
     /// Prefers WriteWithResponse (confirmed delivery + automatic ATT Long Write if MTU is small),
     /// falling back to WriteWithoutResponse if the peer rejects response-mode writes.
-    fn write_frame_verified(ch: &GattCharacteristic, frame: &[u8]) -> Result<(), String> {
+    fn write_frame_verified(
+        ch: &GattCharacteristic,
+        frame: &[u8],
+        stop_rx: &tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), String> {
         let buf = vec_to_ibuffer(frame).map_err(|e| format!("buf:{e:?}"))?;
         let resp_res = ch
             .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
-            .and_then(|op| op.get());
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|op| wait_async_cancellable(op, stop_rx, Duration::from_secs(5)));
         if matches!(resp_res, Ok(GattCommunicationStatus::Success)) {
             return Ok(());
         }
+        if *stop_rx.borrow() {
+            return Err("cancelled".to_string());
+        }
         let noresp_res = ch
             .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse)
-            .and_then(|op| op.get());
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|op| wait_async_cancellable(op, stop_rx, Duration::from_secs(5)));
         if matches!(noresp_res, Ok(GattCommunicationStatus::Success)) {
             return Ok(());
         }
         let r_txt = match resp_res {
             Ok(s) => format_comm_status(s).to_string(),
-            Err(e) => format!("{e:?}"),
+            Err(e) => e,
         };
         let nr_txt = match noresp_res {
             Ok(s) => format_comm_status(s).to_string(),
-            Err(e) => format!("{e:?}"),
+            Err(e) => e,
         };
         Err(format!("wR={r_txt}/wNR={nr_txt}"))
     }
@@ -157,13 +216,13 @@ pub fn spawn_ble_transport(
             if let Ok(client) = clients.GetAt(i as u32) {
                 if let Ok(max_notif) = client.MaxNotificationSize() {
                     let usable = max_notif as usize;
-                    if usable >= 48 {
+                    if usable >= 38 {
                         min_payload = min_payload.min(usable);
                     }
                 } else if let Ok(session) = client.Session() {
                     if let Ok(pdu) = session.MaxPduSize() {
                         let usable = (pdu as usize).saturating_sub(3);
-                        if usable >= 48 {
+                        if usable >= 38 {
                             min_payload = min_payload.min(usable);
                         }
                     }
@@ -190,7 +249,7 @@ pub fn spawn_ble_transport(
         service: GattDeviceService,
         session: Option<GattSession>,
         characteristic: GattCharacteristic,
-        peer_id_hint: Option<String>,
+        peer_id_hint: Arc<Mutex<Option<String>>>,
         consecutive_failures: u8,
     }
 
@@ -201,7 +260,7 @@ pub fn spawn_ble_transport(
                 .and_then(|s| s.MaxPduSize().ok())
                 .map(|pdu| {
                     let usable = (pdu as usize).saturating_sub(3);
-                    if usable >= 48 {
+                    if usable >= 38 {
                         usable.min(DEFAULT_MAX_FRAME_BYTES)
                     } else {
                         DEFAULT_MAX_FRAME_BYTES
@@ -451,57 +510,35 @@ pub fn spawn_ble_transport(
                                                 // Settle GATT DB before starting advertisement (bitchat-android pattern)
                                                 std::thread::sleep(Duration::from_millis(150));
 
+                                                // Always advertise with explicit IsDiscoverable=true + IsConnectable=true.
+                                                // NEVER fall back to parameterless StartAdvertising() because WinRT defaults
+                                                // both flags to false, creating an undiscoverable/unconnectable zombie peripheral.
                                                 let mut started_ok = false;
-                                                if let Ok(adv_params) =
-                                                    GattServiceProviderAdvertisingParameters::new()
-                                                {
-                                                    let _ = adv_params.SetIsDiscoverable(true);
-                                                    let _ = adv_params.SetIsConnectable(true);
-                                                    if provider
-                                                        .StartAdvertisingWithParameters(&adv_params)
-                                                        .is_ok()
-                                                    {
-                                                        std::thread::sleep(Duration::from_millis(
-                                                            250,
-                                                        ));
-                                                        if let Ok(st) =
-                                                            provider.AdvertisementStatus()
-                                                        {
-                                                            started_ok = is_adv_running(st);
-                                                            if started_ok {
-                                                                if let Ok(mut d) =
-                                                                    adv_diag_shared.lock()
-                                                                {
-                                                                    *d = format!(
-                                                                        "adv={}",
-                                                                        format_adv_status(st)
-                                                                    );
-                                                                }
-                                                            }
-                                                        }
+                                                for adv_try in 0..2 {
+                                                    if adv_try > 0 {
+                                                        let _ = provider.StopAdvertising();
+                                                        std::thread::sleep(Duration::from_millis(450));
                                                     }
-                                                }
-
-                                                // Fallback retry with default WinRT StartAdvertising() if explicit params aborted
-                                                if !started_ok {
-                                                    let _ = provider.StopAdvertising();
-                                                    std::thread::sleep(Duration::from_millis(400));
-                                                    if provider.StartAdvertising().is_ok() {
-                                                        std::thread::sleep(Duration::from_millis(
-                                                            250,
-                                                        ));
-                                                        if let Ok(st) =
-                                                            provider.AdvertisementStatus()
+                                                    if let Ok(adv_params) =
+                                                        GattServiceProviderAdvertisingParameters::new()
+                                                    {
+                                                        let _ = adv_params.SetIsDiscoverable(true);
+                                                        let _ = adv_params.SetIsConnectable(true);
+                                                        if provider
+                                                            .StartAdvertisingWithParameters(&adv_params)
+                                                            .is_ok()
                                                         {
-                                                            started_ok = is_adv_running(st);
-                                                            if started_ok {
-                                                                if let Ok(mut d) =
-                                                                    adv_diag_shared.lock()
-                                                                {
-                                                                    *d = format!(
-                                                                        "adv={}",
-                                                                        format_adv_status(st)
-                                                                    );
+                                                            std::thread::sleep(Duration::from_millis(250));
+                                                            if let Ok(st) = provider.AdvertisementStatus() {
+                                                                started_ok = is_adv_running(st);
+                                                                if started_ok {
+                                                                    if let Ok(mut d) = adv_diag_shared.lock() {
+                                                                        *d = format!(
+                                                                            "adv={}",
+                                                                            format_adv_status(st)
+                                                                        );
+                                                                    }
+                                                                    break;
                                                                 }
                                                             }
                                                         }
@@ -567,7 +604,11 @@ pub fn spawn_ble_transport(
                 }
             };
 
-            let _ = watcher.SetScanningMode(BluetoothLEScanningMode::Active);
+            // Use Passive scanning + hardware UUID filter: Android, iOS, macOS, and Windows all place
+            // the Bitchat 128-bit SERVICE_UUID in primary ADV_IND packets, so Passive mode avoids
+            // transmitting SCAN_REQ floods to every unrelated BLE device in the building (a primary
+            // Microsoft-documented cause of Intel/Realtek HCI queue exhaustion and Unreachable(1)).
+            let _ = watcher.SetScanningMode(BluetoothLEScanningMode::Passive);
             if let (Ok(filter), Ok(adv_pat)) = (
                 BluetoothLEAdvertisementFilter::new(),
                 BluetoothLEAdvertisement::new(),
@@ -720,18 +761,26 @@ pub fn spawn_ble_transport(
                     let already_or_full = {
                         let map = connected.lock().unwrap();
                         let dup_peer = peer_id_hint.as_deref().is_some_and(|pid| {
-                            map.values()
-                                .any(|p| p.peer_id_hint.as_deref() == Some(pid))
+                            map.values().any(|p| {
+                                p.peer_id_hint
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| g.clone())
+                                    .as_deref()
+                                    == Some(pid)
+                            })
                         });
                         map.contains_key(&addr) || dup_peer || map.len() >= 6
                     };
                     if !already_or_full && backoff.is_allowed(addr, Instant::now()) {
-                        // CRITICAL WINRT FIX: Stop active scan BEFORE connecting so Intel/Realtek HCI
-                        // never drops CONNECT_IND / GATT discovery with Unreachable(1).
+                        // CRITICAL WINRT FIX: Stop watcher and WAIT for OS Status == Stopped BEFORE
+                        // connecting so Intel/Realtek HCI never collides on CONNECT_IND (Unreachable(1)).
                         if watcher_running {
-                            let _ = watcher.Stop();
+                            stop_watcher_and_wait(&watcher, &stop_rx);
                             watcher_running = false;
-                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                        if *stop_rx.borrow() {
+                            break;
                         }
 
                         let adv_now = adv_diag_shared.lock().unwrap().clone();
@@ -739,96 +788,133 @@ pub fn spawn_ble_transport(
                             BluetoothLEDevice::FromBluetoothAddressWithBluetoothAddressTypeAsync(
                                 addr, addr_type,
                             )
-                            .and_then(|op| op.get())
+                            .map_err(|e| format!("{e:?}"))
+                            .and_then(|op| {
+                                wait_async_cancellable(op, &stop_rx, Duration::from_secs(5))
+                            })
                             .or_else(|_| {
                                 BluetoothLEDevice::FromBluetoothAddressAsync(addr)
-                                    .and_then(|op| op.get())
+                                    .map_err(|e| format!("{e:?}"))
+                                    .and_then(|op| {
+                                        wait_async_cancellable(
+                                            op,
+                                            &stop_rx,
+                                            Duration::from_secs(5),
+                                        )
+                                    })
                             })
                         } else {
                             BluetoothLEDevice::FromBluetoothAddressAsync(addr)
-                                .and_then(|op| op.get())
+                                .map_err(|e| format!("{e:?}"))
+                                .and_then(|op| {
+                                    wait_async_cancellable(op, &stop_rx, Duration::from_secs(5))
+                                })
                         };
 
                         match dev_res {
                             Err(e) => {
-                                backoff.record_failure(addr, Instant::now());
-                                controller.record_ble_diagnostic(
-                                    false,
-                                    Some(format!("{adv_now} • fromAddr={e:?}")),
-                                );
+                                if !*stop_rx.borrow() {
+                                    backoff.record_failure(addr, Instant::now());
+                                    controller.record_ble_diagnostic(
+                                        false,
+                                        Some(format!("{adv_now} • fromAddr={e}")),
+                                    );
+                                }
                             }
                             Ok(device) => {
                                 // Discover Bitchat GATT service BEFORE creating GattSession (prevents handle race).
-                                // Retry Uncached -> Default/Cached (v1.3.2 path) -> Full Uncached enumeration.
+                                // Cap single Uncached lookup at 8s (cancellable on stop_rx). Only do a full
+                                // service enumeration if UUID lookup returned Success with 0 matches — never
+                                // burn 22s retrying an already-Unreachable peer inline!
                                 let mut found_svc: Option<GattDeviceService> = None;
                                 let mut svc_err = "noSvc".to_string();
-                                for attempt in 0..3 {
-                                    if *stop_rx.borrow() {
-                                        break;
-                                    }
-                                    if attempt > 0 {
-                                        std::thread::sleep(Duration::from_millis(450));
-                                    }
-                                    let res = match attempt {
-                                        0 => device
-                                            .GetGattServicesForUuidWithCacheModeAsync(
-                                                service_guid,
-                                                BluetoothCacheMode::Uncached,
-                                            )
-                                            .and_then(|op| op.get()),
-                                        1 => device
-                                            .GetGattServicesForUuidAsync(service_guid)
-                                            .and_then(|op| op.get()),
-                                        _ => device
-                                            .GetGattServicesWithCacheModeAsync(
-                                                BluetoothCacheMode::Uncached,
-                                            )
-                                            .and_then(|op| op.get()),
-                                    };
-                                    match res {
-                                        Ok(svcs) => {
-                                            let status = svcs.Status().ok();
-                                            if status == Some(GattCommunicationStatus::Success) {
-                                                if let Ok(list) = svcs.Services() {
-                                                    let len = list.Size().unwrap_or(0);
-                                                    for i in 0..len {
-                                                        if let Ok(s) = list.GetAt(i) {
-                                                            if s.Uuid().ok() == Some(service_guid) {
-                                                                found_svc = Some(s);
-                                                                break;
-                                                            } else {
-                                                                let _ = s.Close();
-                                                            }
+                                let mut try_full_enum = false;
+
+                                let first_res = device
+                                    .GetGattServicesForUuidWithCacheModeAsync(
+                                        service_guid,
+                                        BluetoothCacheMode::Uncached,
+                                    )
+                                    .map_err(|e| format!("{e:?}"))
+                                    .and_then(|op| {
+                                        wait_async_cancellable(op, &stop_rx, Duration::from_secs(8))
+                                    });
+                                match first_res {
+                                    Ok(svcs) => {
+                                        let status = svcs.Status().ok();
+                                        if status == Some(GattCommunicationStatus::Success) {
+                                            if let Ok(list) = svcs.Services() {
+                                                let len = list.Size().unwrap_or(0);
+                                                for i in 0..len {
+                                                    if let Ok(s) = list.GetAt(i) {
+                                                        if s.Uuid().ok() == Some(service_guid) {
+                                                            found_svc = Some(s);
+                                                            break;
+                                                        } else {
+                                                            let _ = s.Close();
                                                         }
                                                     }
-                                                    if found_svc.is_some() {
-                                                        break;
-                                                    }
-                                                    svc_err = format!("svcNotFound(n={len})");
                                                 }
-                                            } else {
-                                                svc_err = format!(
-                                                    "svcStatus={}",
-                                                    status
-                                                        .map(format_comm_status)
-                                                        .unwrap_or("Err")
-                                                );
+                                                if found_svc.is_none() {
+                                                    svc_err = format!("svcNotFound(n={len})");
+                                                    try_full_enum = true;
+                                                }
                                             }
+                                        } else {
+                                            svc_err = format!(
+                                                "svcStatus={}",
+                                                status.map(format_comm_status).unwrap_or("Err")
+                                            );
                                         }
-                                        Err(e) => {
-                                            svc_err = format!("svcErr={e:?}");
+                                    }
+                                    Err(e) => {
+                                        svc_err = format!("svcErr={e}");
+                                    }
+                                }
+
+                                if found_svc.is_none() && try_full_enum && !*stop_rx.borrow() {
+                                    let full_res = device
+                                        .GetGattServicesWithCacheModeAsync(
+                                            BluetoothCacheMode::Uncached,
+                                        )
+                                        .map_err(|e| format!("{e:?}"))
+                                        .and_then(|op| {
+                                            wait_async_cancellable(
+                                                op,
+                                                &stop_rx,
+                                                Duration::from_secs(6),
+                                            )
+                                        });
+                                    if let Ok(svcs) = full_res {
+                                        if svcs.Status().ok()
+                                            == Some(GattCommunicationStatus::Success)
+                                        {
+                                            if let Ok(list) = svcs.Services() {
+                                                let len = list.Size().unwrap_or(0);
+                                                for i in 0..len {
+                                                    if let Ok(s) = list.GetAt(i) {
+                                                        if s.Uuid().ok() == Some(service_guid) {
+                                                            found_svc = Some(s);
+                                                            break;
+                                                        } else {
+                                                            let _ = s.Close();
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
                                 let Some(svc) = found_svc else {
                                     let _ = device.Close();
-                                    backoff.record_failure(addr, Instant::now());
-                                    controller.record_ble_diagnostic(
-                                        false,
-                                        Some(format!("{adv_now} • {svc_err}")),
-                                    );
-                                    // Resume scan cleanly below
+                                    if !*stop_rx.borrow() {
+                                        backoff.record_failure(addr, Instant::now());
+                                        controller.record_ble_diagnostic(
+                                            false,
+                                            Some(format!("{adv_now} • {svc_err}")),
+                                        );
+                                    }
                                     while disc_rx.try_recv().is_ok() {}
                                     if !*stop_rx.borrow() && watcher.Start().is_ok() {
                                         watcher_running = true;
@@ -841,6 +927,9 @@ pub fn spawn_ble_transport(
                                 let mut found_ch: Option<GattCharacteristic> = None;
                                 let mut ch_err = "noChar".to_string();
                                 for attempt in 0..2 {
+                                    if *stop_rx.borrow() {
+                                        break;
+                                    }
                                     if attempt > 0 {
                                         std::thread::sleep(Duration::from_millis(200));
                                     }
@@ -850,10 +939,24 @@ pub fn spawn_ble_transport(
                                                 char_guid,
                                                 BluetoothCacheMode::Uncached,
                                             )
-                                            .and_then(|op| op.get()),
+                                            .map_err(|e| format!("{e:?}"))
+                                            .and_then(|op| {
+                                                wait_async_cancellable(
+                                                    op,
+                                                    &stop_rx,
+                                                    Duration::from_secs(6),
+                                                )
+                                            }),
                                         _ => svc
                                             .GetCharacteristicsForUuidAsync(char_guid)
-                                            .and_then(|op| op.get()),
+                                            .map_err(|e| format!("{e:?}"))
+                                            .and_then(|op| {
+                                                wait_async_cancellable(
+                                                    op,
+                                                    &stop_rx,
+                                                    Duration::from_secs(6),
+                                                )
+                                            }),
                                     };
                                     match res {
                                         Ok(chars) => {
@@ -884,7 +987,7 @@ pub fn spawn_ble_transport(
                                             }
                                         }
                                         Err(e) => {
-                                            ch_err = format!("charErr={e:?}");
+                                            ch_err = format!("charErr={e}");
                                         }
                                     }
                                 }
@@ -892,11 +995,13 @@ pub fn spawn_ble_transport(
                                 let Some(ch) = found_ch else {
                                     let _ = svc.Close();
                                     let _ = device.Close();
-                                    backoff.record_failure(addr, Instant::now());
-                                    controller.record_ble_diagnostic(
-                                        false,
-                                        Some(format!("{adv_now} • {ch_err}")),
-                                    );
+                                    if !*stop_rx.borrow() {
+                                        backoff.record_failure(addr, Instant::now());
+                                        controller.record_ble_diagnostic(
+                                            false,
+                                            Some(format!("{adv_now} • {ch_err}")),
+                                        );
+                                    }
                                     while disc_rx.try_recv().is_ok() {}
                                     if !*stop_rx.borrow() && watcher.Start().is_ok() {
                                         watcher_running = true;
@@ -904,6 +1009,10 @@ pub fn spawn_ble_transport(
                                     }
                                     continue;
                                 };
+
+                                // Track observed peer ID from incoming notifications for RPA deduplication
+                                let peer_id_slot = Arc::new(Mutex::new(peer_id_hint));
+                                let peer_id_cb = Arc::clone(&peer_id_slot);
 
                                 // Subscribe to notifications (with 1 retry if GATT busy)
                                 let ctrl_n = Arc::clone(&controller);
@@ -914,7 +1023,17 @@ pub fn spawn_ble_transport(
                                     if let Some(args) = args {
                                         if let Ok(buf) = args.CharacteristicValue() {
                                             if let Ok(bytes) = ibuffer_to_vec(&buf) {
-                                                ctrl_n.handle_incoming_frame(&bytes, rssi);
+                                                if let Some(pid) = ctrl_n
+                                                    .handle_incoming_frame_from(
+                                                        &bytes,
+                                                        rssi,
+                                                        Some(addr),
+                                                    )
+                                                {
+                                                    if let Ok(mut slot) = peer_id_cb.lock() {
+                                                        *slot = Some(pid);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -926,16 +1045,28 @@ pub fn spawn_ble_transport(
                                     .WriteClientCharacteristicConfigurationDescriptorAsync(
                                         GattClientCharacteristicConfigurationDescriptorValue::Notify,
                                     )
-                                    .and_then(|op| op.get())
-                                    .ok();
-                                if cccd_status != Some(GattCommunicationStatus::Success) {
+                                    .ok()
+                                    .and_then(|op| {
+                                        wait_async_cancellable(op, &stop_rx, Duration::from_secs(6))
+                                            .ok()
+                                    });
+                                if cccd_status != Some(GattCommunicationStatus::Success)
+                                    && !*stop_rx.borrow()
+                                {
                                     std::thread::sleep(Duration::from_millis(250));
                                     cccd_status = ch
                                         .WriteClientCharacteristicConfigurationDescriptorAsync(
                                             GattClientCharacteristicConfigurationDescriptorValue::Notify,
                                         )
-                                        .and_then(|op| op.get())
-                                        .ok();
+                                        .ok()
+                                        .and_then(|op| {
+                                            wait_async_cancellable(
+                                                op,
+                                                &stop_rx,
+                                                Duration::from_secs(6),
+                                            )
+                                            .ok()
+                                        });
                                 }
 
                                 // Obtain the service's GattSession AFTER discovery and enable MaintainConnection
@@ -944,7 +1075,14 @@ pub fn spawn_ble_transport(
                                         .BluetoothDeviceId()
                                         .ok()
                                         .and_then(|id| GattSession::FromDeviceIdAsync(&id).ok())
-                                        .and_then(|op| op.get().ok())
+                                        .and_then(|op| {
+                                            wait_async_cancellable(
+                                                op,
+                                                &stop_rx,
+                                                Duration::from_secs(3),
+                                            )
+                                            .ok()
+                                        })
                                 });
                                 if let Some(ref sess) = session_opt {
                                     let _ = sess.SetMaintainConnection(true);
@@ -975,7 +1113,7 @@ pub fn spawn_ble_transport(
                                     service: svc,
                                     session: session_opt,
                                     characteristic: ch,
-                                    peer_id_hint,
+                                    peer_id_hint: peer_id_slot,
                                     consecutive_failures: 0,
                                 };
                                 let frame_budget = peer_conn.effective_frame_budget();
@@ -987,9 +1125,11 @@ pub fn spawn_ble_transport(
                                 let announce_pkt = controller.build_announce_packet();
                                 let mut ann_status = "OK".to_string();
                                 for frame in split_into_frames(&announce_pkt, frame_budget) {
-                                    if let Err(err) =
-                                        write_frame_verified(&peer_conn.characteristic, &frame)
-                                    {
+                                    if let Err(err) = write_frame_verified(
+                                        &peer_conn.characteristic,
+                                        &frame,
+                                        &stop_rx,
+                                    ) {
                                         ann_status = err;
                                     }
                                 }
@@ -1018,7 +1158,9 @@ pub fn spawn_ble_transport(
                 }
 
                 // Drain outbound Bitchat packets to BOTH Peripheral subscribers AND connected Central peers
-                while let Ok(packet) = outbound_rx.try_recv() {
+                while let Ok(outbound) = outbound_rx.try_recv() {
+                    let packet = outbound.packet;
+                    let exclude_addr = outbound.exclude_addr;
                     if let Some(ref lch) = local_char {
                         let _ = notify_peripheral_subscribers(lch, &packet);
                     }
@@ -1028,11 +1170,15 @@ pub fn spawn_ble_transport(
                     {
                         let mut map = connected.lock().unwrap();
                         for (&addr, peer) in map.iter_mut() {
+                            if exclude_addr == Some(addr) {
+                                continue;
+                            }
                             let frames = split_into_frames(&packet, peer.effective_frame_budget());
                             let multi = frames.len() > 1;
                             let mut peer_ok = true;
                             for frame in frames {
-                                if let Err(err) = write_frame_verified(&peer.characteristic, &frame)
+                                if let Err(err) =
+                                    write_frame_verified(&peer.characteristic, &frame, &stop_rx)
                                 {
                                     peer_ok = false;
                                     last_write_err = Some(err);
@@ -1092,7 +1238,7 @@ pub fn spawn_ble_transport(
                     Duration::from_secs(2)
                 };
                 if watcher_running && scan_phase_started.elapsed() >= on_dur {
-                    let _ = watcher.Stop();
+                    stop_watcher_and_wait(&watcher, &stop_rx);
                     watcher_running = false;
                     scan_phase_started = Instant::now();
                 } else if !watcher_running && scan_phase_started.elapsed() >= off_dur {
@@ -1118,7 +1264,9 @@ pub fn spawn_ble_transport(
                             for frame in
                                 split_into_frames(&announce_pkt, peer.effective_frame_budget())
                             {
-                                if write_frame_verified(&peer.characteristic, &frame).is_err() {
+                                if write_frame_verified(&peer.characteristic, &frame, &stop_rx)
+                                    .is_err()
+                                {
                                     hb_ok = false;
                                     break;
                                 }
@@ -1147,7 +1295,7 @@ pub fn spawn_ble_transport(
             }
 
             // Clean deterministic BLE teardown (explicit IClosable::Close via Drop + provider settle)
-            let _ = watcher.Stop();
+            stop_watcher_and_wait(&watcher, &stop_rx);
             connected.lock().unwrap().clear();
             if let Some(provider) = gatt_provider.take() {
                 let _ = provider.StopAdvertising();
@@ -1164,7 +1312,7 @@ pub fn spawn_ble_transport(
 #[cfg(not(windows))]
 pub fn spawn_ble_transport(
     controller: Arc<MeshController>,
-    _outbound_rx: tokio::sync::mpsc::Receiver<BitchatPacket>,
+    _outbound_rx: tokio::sync::mpsc::Receiver<OutboundMeshPacket>,
     _stop_rx: tokio::sync::watch::Receiver<bool>,
     done_signal: Arc<(Mutex<bool>, Condvar)>,
 ) {

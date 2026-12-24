@@ -246,7 +246,9 @@ final class BitchatPacketCodecTests: XCTestCase {
             senderId: phoneSender,
             payload: Data(VolunteerShiftBeacon.coveringDoor.wireText.utf8)
         )
-        let phoneFrames = BitchatPacketCodec.splitIntoFrames(phoneReply, maxFrameBytes: 90)
+        let phoneFrames = BitchatPacketCodec.splitIntoFrames(phoneReply, maxFrameBytes: 42)
+        XCTAssertGreaterThanOrEqual(phoneFrames.count, 4)
+        XCTAssertTrue(phoneFrames.allSatisfy { $0.count <= 42 })
         var macGotReply: BitchatPacket?
         for frame in phoneFrames {
             guard let decoded = BitchatPacketCodec.decode(frame) else {

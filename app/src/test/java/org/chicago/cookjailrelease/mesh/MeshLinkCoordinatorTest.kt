@@ -82,6 +82,9 @@ class MeshLinkCoordinatorTest {
         val coord = MeshLinkCoordinator()
         val addr = "AA:BB:CC:DD:EE:09"
         coord.onServerConnected(addr)
+        coord.onServerMtuChanged(addr, 45)
+        assertEquals(42, coord.effectiveServerFrameBudget(addr))
+
         coord.onServerMtuChanged(addr, 100)
         assertEquals(97, coord.effectiveServerFrameBudget(addr))
 
@@ -89,8 +92,48 @@ class MeshLinkCoordinatorTest {
         assertEquals(BitchatWireSpec.DEFAULT_MAX_FRAME_BYTES, coord.effectiveServerFrameBudget(addr))
 
         assertTrue(coord.tryBeginClientConnect(addr, null, nowMs = 1_000L))
-        coord.onClientMtuChanged(addr, 85)
-        assertEquals(82, coord.effectiveClientFrameBudget(addr))
+        coord.onClientMtuChanged(addr, 45)
+        assertEquals(42, coord.effectiveClientFrameBudget(addr))
+
+        // Verify a message splits & reassembles cleanly at 42-byte budget (MTU=45)
+        val pkt = BitchatPacket(
+            type = BitchatWireSpec.TYPE_MESSAGE,
+            ttl = 4,
+            timestampMs = 1_798_122_500_000L,
+            senderId = BitchatWireSpec.generateEphemeralSenderId(),
+            payload = "Small MTU 45 test message outside Division 5".toByteArray(StandardCharsets.UTF_8)
+        )
+        val frames = BitchatPacketCodec.splitIntoFrames(pkt, maxFrameBytes = 42)
+        assertTrue(frames.size >= 4)
+        assertTrue(frames.all { it.size <= 42 })
+        val reassembler = MeshFragmentReassembler()
+        var decoded: BitchatPacket? = null
+        for (f in frames) {
+            decoded = reassembler.ingest(BitchatPacketCodec.decode(f)!!)
+        }
+        assertEquals(
+            "Small MTU 45 test message outside Division 5",
+            String(decoded!!.payload, StandardCharsets.UTF_8)
+        )
+    }
+
+    @Test
+    fun clientSetupTimeout_detectsHungHalfOpenLinkEvenAfterInFlightRotates() {
+        val coord = MeshLinkCoordinator(inFlightTimeoutMs = 12_000L)
+        val addrA = "AA:00:00:00:00:01"
+        val addrB = "AA:00:00:00:00:02"
+
+        assertTrue(coord.tryBeginClientConnect(addrA, null, nowMs = 1_000L))
+        assertFalse(coord.isClientSetupTimedOut(addrA, nowMs = 12_500L, timeoutMs = 15_000L))
+
+        // After 12s inFlight expires, addrB starts connecting and overwrites inFlightConnect
+        assertTrue(coord.tryBeginClientConnect(addrB, null, nowMs = 13_500L))
+        assertFalse(coord.isInFlightExpired(addrA, nowMs = 16_500L))
+        // Per-link setup timeout STILL detects addrA so its GATT handle can never leak permanently
+        assertTrue(coord.isClientSetupTimedOut(addrA, nowMs = 16_500L, timeoutMs = 15_000L))
+
+        coord.onClientDisconnected(addrA, isFailure = true, nowMs = 16_500L)
+        assertFalse(coord.isClientSetupTimedOut(addrA, nowMs = 17_000L, timeoutMs = 15_000L))
     }
 
     @Test
@@ -148,7 +191,16 @@ class MeshLinkCoordinatorTest {
 
         // Completing f1 advances immediately to f2, then f3, then idle
         assertEquals("f2", q.completeHead(key))
-        assertEquals("f3", q.completeHead(key))
+        // Non-SUCCESS callback status retries head before dropping (mirrors upstream MAX_CALLBACK_RETRIES)
+        val retry1 = q.completeHeadWithStatus(key, success = false, maxCallbackRetries = 2, baseDelayMs = 25L)
+        assertEquals(SerializedGattSendQueue.CallbackOutcome.RetryHeadAfterDelay(25L), retry1)
+        assertEquals("f2", q.takeHeadForRetry(key))
+        val retry2 = q.completeHeadWithStatus(key, success = false, maxCallbackRetries = 2, baseDelayMs = 25L)
+        assertEquals(SerializedGattSendQueue.CallbackOutcome.RetryHeadAfterDelay(50L), retry2)
+        assertEquals("f2", q.takeHeadForRetry(key))
+        // Exceeding maxCallbackRetries drops f2 and advances cleanly to f3
+        val advance = q.completeHeadWithStatus(key, success = false, maxCallbackRetries = 2, baseDelayMs = 25L)
+        assertEquals(SerializedGattSendQueue.CallbackOutcome.StartNext("f3"), advance)
         assertNull(q.completeHead(key))
     }
 }

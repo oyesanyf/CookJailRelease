@@ -1,6 +1,6 @@
 "use strict";
 
-// Cook County Release Monitor — Windows Desktop UI (v1.3.2)
+// Cook County Release Monitor — Windows Desktop UI (v1.3.7)
 // Security invariant: zero innerHTML / unsafe HTML sinks; 100% safe DOM node construction.
 
 const uiState = {

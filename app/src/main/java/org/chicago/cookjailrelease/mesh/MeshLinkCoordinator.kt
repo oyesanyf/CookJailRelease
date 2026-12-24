@@ -18,6 +18,7 @@ internal class MeshLinkCoordinator(
     data class AddressLinks(
         val hasClient: Boolean = false,
         val clientReady: Boolean = false,
+        val clientStartedAtMs: Long = 0L,
         val clientMtu: Int = 23,
         val clientPeerId: String? = null,
         val hasServer: Boolean = false,
@@ -107,6 +108,7 @@ internal class MeshLinkCoordinator(
         linksByAddress[address] = (existing ?: AddressLinks()).copy(
             hasClient = true,
             clientReady = false,
+            clientStartedAtMs = nowMs,
             clientMtu = 23,
             clientPeerId = advertisedPeerId ?: existing?.clientPeerId
         )
@@ -132,6 +134,16 @@ internal class MeshLinkCoordinator(
     fun isInFlightExpired(address: String, nowMs: Long): Boolean = synchronized(lock) {
         val f = inFlightConnect
         f != null && f.address == address && (nowMs - f.startedAtMs >= inFlightTimeoutMs)
+    }
+
+    /**
+     * Checks whether a half-open client slot at [address] has exceeded [timeoutMs], independent of
+     * whether [inFlightConnect] has since rotated to another peer. Prevents permanent client slot leaks.
+     */
+    fun isClientSetupTimedOut(address: String, nowMs: Long, timeoutMs: Long): Boolean = synchronized(lock) {
+        val cur = linksByAddress[address] ?: return@synchronized false
+        cur.hasClient && !cur.clientReady && cur.clientStartedAtMs > 0L &&
+            (nowMs - cur.clientStartedAtMs >= timeoutMs)
     }
 
     fun onClientMtuChanged(address: String, mtu: Int) = synchronized(lock) {
@@ -162,7 +174,13 @@ internal class MeshLinkCoordinator(
             failureBackoffs[address] = FailureBackoff(nextAttempts, nowMs)
         }
         val cur = linksByAddress[address] ?: return@synchronized
-        val updated = cur.copy(hasClient = false, clientReady = false, clientMtu = 23, clientPeerId = null)
+        val updated = cur.copy(
+            hasClient = false,
+            clientReady = false,
+            clientStartedAtMs = 0L,
+            clientMtu = 23,
+            clientPeerId = null
+        )
         if (updated.isEmpty) {
             linksByAddress.remove(address)
         } else {
@@ -217,7 +235,7 @@ internal class MeshLinkCoordinator(
 
     fun effectiveServerFrameBudget(address: String): Int {
         val usable = getServerMtu(address) - 3
-        return if (usable >= 48) {
+        return if (usable >= 38) {
             usable.coerceAtMost(BitchatWireSpec.DEFAULT_MAX_FRAME_BYTES)
         } else {
             BitchatWireSpec.DEFAULT_MAX_FRAME_BYTES
@@ -226,7 +244,7 @@ internal class MeshLinkCoordinator(
 
     fun effectiveClientFrameBudget(address: String): Int {
         val usable = getClientMtu(address) - 3
-        return if (usable >= 48) {
+        return if (usable >= 38) {
             usable.coerceAtMost(BitchatWireSpec.DEFAULT_MAX_FRAME_BYTES)
         } else {
             BitchatWireSpec.DEFAULT_MAX_FRAME_BYTES
@@ -317,6 +335,13 @@ internal class SerializedGattSendQueue<T>(private val maxPendingPerLink: Int = 6
         val queue = ArrayDeque<T>()
         var inFlight: Boolean = false
         var retries: Int = 0
+        var callbackFailures: Int = 0
+    }
+
+    sealed class CallbackOutcome<out T> {
+        data object Idle : CallbackOutcome<Nothing>()
+        data class StartNext<T>(val item: T) : CallbackOutcome<T>()
+        data class RetryHeadAfterDelay(val delayMs: Long) : CallbackOutcome<Nothing>()
     }
 
     private val lock = Any()
@@ -330,24 +355,50 @@ internal class SerializedGattSendQueue<T>(private val maxPendingPerLink: Int = 6
         if (!st.inFlight) {
             st.inFlight = true
             st.retries = 0
+            st.callbackFailures = 0
             st.queue.firstOrNull()
         } else {
             null
         }
     }
 
-    /** Called when the current in-flight item completes; returns next item to start (if any). */
-    fun completeHead(linkKey: String): T? = synchronized(lock) {
-        val st = states[linkKey] ?: return@synchronized null
+    /** Called when the current in-flight item completes successfully; returns next item to start (if any). */
+    fun completeHead(linkKey: String): T? = when (val outcome = completeHeadWithStatus(linkKey, success = true)) {
+        is CallbackOutcome.StartNext -> outcome.item
+        else -> null
+    }
+
+    /**
+     * Handles GATT write/notify callback completion with status-aware retry (mirrors upstream
+     * bitchat-android BluetoothPacketBroadcaster MAX_CALLBACK_RETRIES = 3).
+     */
+    fun completeHeadWithStatus(
+        linkKey: String,
+        success: Boolean,
+        maxCallbackRetries: Int = 3,
+        baseDelayMs: Long = 25L
+    ): CallbackOutcome<T> = synchronized(lock) {
+        val st = states[linkKey] ?: return@synchronized CallbackOutcome.Idle
         st.inFlight = false
-        st.retries = 0
-        if (st.queue.isNotEmpty()) st.queue.removeFirst()
         if (st.queue.isEmpty()) {
             states.remove(linkKey)
-            null
+            return@synchronized CallbackOutcome.Idle
+        }
+        if (!success && st.callbackFailures < maxCallbackRetries) {
+            st.callbackFailures++
+            val shift = (st.callbackFailures - 1).coerceAtMost(3)
+            val delayMs = (baseDelayMs shl shift).coerceAtMost(250L)
+            return@synchronized CallbackOutcome.RetryHeadAfterDelay(delayMs)
+        }
+        st.queue.removeFirst()
+        st.retries = 0
+        st.callbackFailures = 0
+        if (st.queue.isEmpty()) {
+            states.remove(linkKey)
+            CallbackOutcome.Idle
         } else {
             st.inFlight = true
-            st.queue.firstOrNull()
+            CallbackOutcome.StartNext(st.queue.first())
         }
     }
 
@@ -367,6 +418,7 @@ internal class SerializedGattSendQueue<T>(private val maxPendingPerLink: Int = 6
             if (st.retries > maxRetries) {
                 st.queue.removeFirst()
                 st.retries = 0
+                st.callbackFailures = 0
                 if (st.queue.isEmpty()) states.remove(linkKey)
                 null
             } else {

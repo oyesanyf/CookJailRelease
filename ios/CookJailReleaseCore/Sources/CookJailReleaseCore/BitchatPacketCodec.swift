@@ -244,7 +244,7 @@ public enum BitchatPacketCodec {
         if full.count <= maxFrameBytes { return [full] }
 
         let fragmentOverhead = fixedHeaderLen + BitchatWireSpec.senderIdLen + 2 + 8
-        let chunkBudget = max(24, maxFrameBytes - fragmentOverhead)
+        let chunkBudget = max(8, maxFrameBytes - fragmentOverhead)
         let totalChunks = (full.count + chunkBudget - 1) / chunkBudget
         let transferId = UInt32(truncatingIfNeeded: (packet.timestampMs ^ Int64(full.count)) & 0x7FFF_FFFF)
 

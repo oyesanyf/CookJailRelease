@@ -119,7 +119,15 @@ impl AppRuntime {
 
     async fn fetch_mesh_ui(&self) -> MeshUiSnapshot {
         if let Some(bridge) = &self.ble_bridge {
-            if let Some(ui) = bridge.get_state().await {
+            if let Some(mut ui) = bridge.get_state().await {
+                if ui.bridge_version.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+                    let prev = ui.status_note.unwrap_or_default();
+                    ui.status_note = Some(format!(
+                        "Older Bluetooth helper detected — click the Cook County Release Monitor Desktop/Start Menu shortcut once to activate v{} Bluetooth. {}",
+                        env!("CARGO_PKG_VERSION"),
+                        prev
+                    ).trim().to_string());
+                }
                 return ui;
             }
         }

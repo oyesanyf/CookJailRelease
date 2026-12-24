@@ -665,9 +665,9 @@ mod tests {
         laptop.enqueue_announce();
         assert!(laptop.send_shift_message("Hello from Windows laptop at Div 5!"));
         let mut laptop_sent = 0usize;
-        while let Ok(pkt) = laptop_rx.try_recv() {
+        while let Ok(out) = laptop_rx.try_recv() {
             laptop_sent += 1;
-            for frame in split_into_frames(&pkt, 90) {
+            for frame in split_into_frames(&out.packet, 90) {
                 phone.handle_incoming_frame(&frame, -55);
             }
         }
@@ -682,8 +682,8 @@ mod tests {
 
         // 2. Phone -> Laptop reply
         assert!(phone.send_shift_message("Got it on Android phone — covering door!"));
-        while let Ok(pkt) = phone_rx.try_recv() {
-            for frame in split_into_frames(&pkt, DEFAULT_MAX_FRAME_BYTES) {
+        while let Ok(out) = phone_rx.try_recv() {
+            for frame in split_into_frames(&out.packet, DEFAULT_MAX_FRAME_BYTES) {
                 laptop.handle_incoming_frame(&frame, -58);
             }
         }
@@ -749,7 +749,7 @@ mod tests {
         assert!(runtime
             .send_mesh_message("Hello from CookJailReleaseService via User-Session BLE Bridge!")
             .await);
-        let outbound_pkt = bridge_rx.try_recv().expect("bridge emitted BLE packet");
+        let outbound_pkt = bridge_rx.try_recv().expect("bridge emitted BLE packet").packet;
         let remote_phone = MeshController::new();
         for frame in split_into_frames(&outbound_pkt, DEFAULT_MAX_FRAME_BYTES) {
             remote_phone.handle_incoming_frame(&frame, -52);
@@ -766,8 +766,8 @@ mod tests {
         remote_phone.attach_test_outbound_channel(phone_tx);
         remote_phone.enqueue_announce();
         assert!(remote_phone.send_shift_message("Received on Android — Div 5 clear!"));
-        while let Ok(pkt) = phone_rx.try_recv() {
-            for frame in split_into_frames(&pkt, DEFAULT_MAX_FRAME_BYTES) {
+        while let Ok(out) = phone_rx.try_recv() {
+            for frame in split_into_frames(&out.packet, DEFAULT_MAX_FRAME_BYTES) {
                 bridge_mesh.handle_incoming_frame(&frame, -56);
             }
         }
@@ -869,5 +869,63 @@ mod tests {
         assert!(resp.status().is_success());
         rx.changed().await.unwrap();
         assert!(*rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn find_loopback_listener_pid_detects_bound_loopback_socket() {
+        use crate::ble_bridge::find_loopback_listener_pid;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        #[cfg(windows)]
+        {
+            assert_eq!(find_loopback_listener_pid(port), Some(std::process::id()));
+        }
+        drop(listener);
+    }
+
+    #[test]
+    fn small_mtu_42_byte_fragmentation_and_ingress_relay_exclusion() {
+        use crate::mesh::{
+            split_into_frames, BitchatPacket, MeshController, MeshTransportState, DEFAULT_TTL,
+            PROTOCOL_VERSION, TYPE_MESSAGE,
+        };
+
+        let relay_node = MeshController::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        relay_node.set_transport_status(MeshTransportState::Active, true, Some("Test".to_string()));
+        relay_node.attach_test_outbound_channel(tx);
+        assert_eq!(
+            relay_node.ui_snapshot().bridge_version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+
+        let sender = [0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x02, 0x03, 0x04];
+        let pkt = BitchatPacket {
+            version: PROTOCOL_VERSION,
+            msg_type: TYPE_MESSAGE,
+            ttl: DEFAULT_TTL,
+            timestamp_ms: 1_798_124_000_000,
+            sender_id: sender,
+            recipient_id: None,
+            payload: b"Small MTU 45 message relayed cleanly without echo".to_vec(),
+            signature: None,
+            is_compressed: false,
+        };
+        let frames = split_into_frames(&pkt, 42);
+        assert!(frames.len() >= 4);
+        assert!(frames.iter().all(|f| f.len() <= 42));
+
+        let ingress_addr = 0x112233445566u64;
+        let mut observed = None;
+        for f in frames {
+            observed = relay_node.handle_incoming_frame_from(&f, -59, Some(ingress_addr));
+        }
+        assert_eq!(observed.as_deref(), Some("aabbccdd01020304"));
+        assert_eq!(relay_node.ui_snapshot().messages.len(), 1);
+
+        let relayed = rx.try_recv().expect("relayed packet enqueued");
+        assert_eq!(relayed.exclude_addr, Some(ingress_addr));
+        assert_eq!(relayed.packet.ttl, DEFAULT_TTL - 1);
     }
 }

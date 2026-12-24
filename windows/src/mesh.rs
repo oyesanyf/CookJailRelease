@@ -241,7 +241,7 @@ pub fn split_into_frames(packet: &BitchatPacket, max_frame_bytes: usize) -> Vec<
     }
 
     let fragment_overhead = FIXED_HEADER_LEN + SENDER_ID_LEN + 2 + 8;
-    let chunk_budget = max_frame_bytes.saturating_sub(fragment_overhead).max(24);
+    let chunk_budget = max_frame_bytes.saturating_sub(fragment_overhead).max(8);
     let total_chunks = (full.len() + chunk_budget - 1) / chunk_budget;
     let transfer_id = ((packet.timestamp_ms ^ (full.len() as i64)) as i32) & 0x7FFF_FFFF;
 
@@ -822,6 +822,15 @@ pub struct MeshUiSnapshot {
     pub latest_relayed_summary: Option<MeshQueueSummary>,
     pub muted_peer_ids: Vec<String>,
     pub status_note: Option<String>,
+    #[serde(default)]
+    pub bridge_version: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutboundMeshPacket {
+    pub packet: BitchatPacket,
+    /// Optional BLE address that originated a relayed packet so we never bounce it back onto ingress.
+    pub exclude_addr: Option<u64>,
 }
 
 struct MeshInner {
@@ -840,7 +849,7 @@ struct MeshInner {
     muted_peers: HashSet<String>,
     latest_relayed_summary: Option<MeshQueueSummary>,
     last_snapshot_broadcast_ms: i64,
-    outbound_tx: Option<tokio::sync::mpsc::Sender<BitchatPacket>>,
+    outbound_tx: Option<tokio::sync::mpsc::Sender<OutboundMeshPacket>>,
     stop_tx: Option<tokio::sync::watch::Sender<bool>>,
     worker_done: Option<Arc<(Mutex<bool>, Condvar)>>,
 }
@@ -918,6 +927,7 @@ impl MeshController {
             latest_relayed_summary: guard.latest_relayed_summary.clone(),
             muted_peer_ids: muted,
             status_note: guard.status_note.clone(),
+            bridge_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         }
     }
 
@@ -937,7 +947,7 @@ impl MeshController {
             }
         }
 
-        let (out_tx, out_rx) = tokio::sync::mpsc::channel::<BitchatPacket>(64);
+        let (out_tx, out_rx) = tokio::sync::mpsc::channel::<OutboundMeshPacket>(64);
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
 
@@ -1091,7 +1101,10 @@ impl MeshController {
         let pkt = self.build_announce_packet();
         let tx_opt = self.inner.lock().ok().and_then(|g| g.outbound_tx.clone());
         if let Some(tx) = tx_opt {
-            let _ = tx.try_send(pkt);
+            let _ = tx.try_send(OutboundMeshPacket {
+                packet: pkt,
+                exclude_addr: None,
+            });
         }
     }
 
@@ -1145,7 +1158,10 @@ impl MeshController {
         };
 
         if let Some(tx) = tx_opt {
-            let _ = tx.try_send(packet);
+            let _ = tx.try_send(OutboundMeshPacket {
+                packet,
+                exclude_addr: None,
+            });
         }
         true
     }
@@ -1185,7 +1201,10 @@ impl MeshController {
         };
 
         if let Some(tx) = tx_opt {
-            let _ = tx.try_send(packet);
+            let _ = tx.try_send(OutboundMeshPacket {
+                packet,
+                exclude_addr: None,
+            });
         }
         true
     }
@@ -1209,32 +1228,39 @@ impl MeshController {
     }
 
     #[cfg(test)]
-    pub fn attach_test_outbound_channel(&self, tx: tokio::sync::mpsc::Sender<BitchatPacket>) {
+    pub fn attach_test_outbound_channel(&self, tx: tokio::sync::mpsc::Sender<OutboundMeshPacket>) {
         let mut guard = self.inner.lock().unwrap();
         guard.outbound_tx = Some(tx);
     }
 
-    pub fn handle_incoming_frame(&self, bytes: &[u8], rssi: i32) {
-        let Some(raw_packet) = decode_packet(bytes) else {
-            return;
-        };
+    pub fn handle_incoming_frame(&self, bytes: &[u8], rssi: i32) -> Option<String> {
+        self.handle_incoming_frame_from(bytes, rssi, None)
+    }
+
+    pub fn handle_incoming_frame_from(
+        &self,
+        bytes: &[u8],
+        rssi: i32,
+        source_addr: Option<u64>,
+    ) -> Option<String> {
+        let raw_packet = decode_packet(bytes)?;
         let now_ms = Utc::now().timestamp_millis();
 
-        let relay_out: Option<(tokio::sync::mpsc::Sender<BitchatPacket>, BitchatPacket)> = {
+        let mut observed_sender: Option<String> = None;
+        let relay_out: Option<(tokio::sync::mpsc::Sender<OutboundMeshPacket>, OutboundMeshPacket)> = {
             let mut guard = self.inner.lock().unwrap();
-            let Some(packet) = guard.reassembler.ingest(raw_packet, now_ms) else {
-                return;
-            };
+            let packet = guard.reassembler.ingest(raw_packet, now_ms)?;
             let sender_hex = packet.sender_id_hex();
             if sender_hex == self.local_peer_id_hex {
-                return;
+                return None;
             }
+            observed_sender = Some(sender_hex.clone());
             let dedup = packet.dedup_key();
             if !guard.deduplicator.mark_if_new(&dedup) {
-                return;
+                return observed_sender;
             }
             if guard.muted_peers.contains(&sender_hex) {
-                return;
+                return observed_sender;
             }
             guard.rx_frames = guard.rx_frames.saturating_add(1);
 
@@ -1316,11 +1342,17 @@ impl MeshController {
                 self.rebuild_status_note_locked(&mut guard);
             }
 
-            // Controlled multi-hop flood relay
+            // Controlled multi-hop flood relay (never bounce back onto the ingress BLE link)
             if let (Some(relayed), Some(tx)) =
                 (packet.with_decremented_ttl(), guard.outbound_tx.clone())
             {
-                Some((tx, relayed))
+                Some((
+                    tx,
+                    OutboundMeshPacket {
+                        packet: relayed,
+                        exclude_addr: source_addr,
+                    },
+                ))
             } else {
                 None
             }
@@ -1329,6 +1361,7 @@ impl MeshController {
         if let Some((tx, relayed)) = relay_out {
             let _ = tx.try_send(relayed);
         }
+        observed_sender
     }
 }
 
