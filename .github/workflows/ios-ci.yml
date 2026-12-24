@@ -127,7 +127,7 @@ jobs:
           | :--- | :--- | :--- | :--- |
           | **Android** (8.0+) | `v1.3.0` (Signed APK) | **[Install Here — Android (.apk)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0.apk)** | Cryptographically signed; installs/updates directly on Android phones |
           | **iPhone / iPad** (iOS 16+) | `v1.3.0` (arm64 IPA) | **[Install Here — iPhone (.ipa)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-unsigned.ipa)** | Install free via [Sideloadly](https://sideloadly.io/) or [AltStore](https://altstore.io/) ({ipa_bytes:,} bytes) |
-          | **Windows** (10/11 x64) | `v1.3.3` (MSI + Service) | **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.3-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat; unsigned (click *More info -> Run anyway*) |
+          | **Windows** (10/11 x64) | `v1.3.4` (MSI + Service) | **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.4-windows-x64.msi)** | Native Rust service + 2-way Bluetooth chat + fast install; unsigned (click *More info -> Run anyway*) |
           | **macOS** (13+ Apple Silicon & Intel) | `v1.3.0` (Universal DMG) | **[Install Here — macOS (.dmg)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.0-macOS.dmg)** | Native SwiftUI + 2-way CoreBluetooth chat; unsigned (*Right-click -> Open*) |
 
           > **Disclaimer:** Independent community support tool for volunteers and families outside Cook County Department of Corrections (Division 5, 2700 S. California Ave) — **not** affiliated with or endorsed by the Cook County Sheriff's Office. Official public source: https://iic.ccsheriff.org/DetaineeDischarge
@@ -150,7 +150,7 @@ jobs:
           3. On your iPhone (first time only): enable **Developer Mode** (*Settings -> Privacy & Security -> Developer Mode*) and trust your Apple ID (*Settings -> General -> VPN & Device Management*).
 
           ### Windows (`.msi` Installer + Background Service)
-          1. Download **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.3-windows-x64.msi)** and double-click to install.
+          1. Download **[Install Here — Windows (.msi)](https://github.com/oyesanyf/CookJailRelease/releases/download/v1.3.0/CookCountyReleaseMonitor-v1.3.4-windows-x64.msi)** and double-click to install.
           2. **Unsigned warning:** Because we have not purchased a commercial Windows code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"* — it is **not** a virus; click **More info -> Run anyway**.
           3. Installs and starts `CookJailReleaseService` (`http://127.0.0.1:47390`, loopback-only, zero `PATH` changes) and adds Desktop & Start Menu shortcuts.
 

@@ -1,4 +1,7 @@
-use crate::mesh::{beacon_wire_text, break_announcement, MeshController, MeshUiSnapshot};
+use crate::ble_bridge::BleBridgeClient;
+use crate::mesh::{
+    beacon_wire_text, break_announcement, MeshController, MeshTransportState, MeshUiSnapshot,
+};
 use crate::models::{
     ActiveBreakState, AlertEvent, AppPreferences, DischargeCategory, QueueSnapshot, WatchlistEntry,
 };
@@ -51,6 +54,7 @@ pub struct AppRuntime {
     store: LocalDataStore,
     repo: DischargeRepository,
     mesh: Arc<MeshController>,
+    ble_bridge: Option<BleBridgeClient>,
     inner: RwLock<InnerState>,
 }
 
@@ -68,6 +72,20 @@ impl AppRuntime {
         repo: DischargeRepository,
         service_mode: bool,
     ) -> Arc<Self> {
+        let bridge = if service_mode {
+            Some(BleBridgeClient::default())
+        } else {
+            None
+        };
+        Self::with_repo_and_bridge(store, repo, service_mode, bridge)
+    }
+
+    pub fn with_repo_and_bridge(
+        store: LocalDataStore,
+        repo: DischargeRepository,
+        service_mode: bool,
+        ble_bridge: Option<BleBridgeClient>,
+    ) -> Arc<Self> {
         let cached = repo.get_last_cached_snapshot();
         let watchlist = store.load_watchlist();
         let preferences = store.load_preferences();
@@ -83,6 +101,7 @@ impl AppRuntime {
             store,
             repo,
             mesh: MeshController::new(),
+            ble_bridge,
             inner: RwLock::new(InnerState {
                 is_loading: false,
                 snapshot: cached,
@@ -98,9 +117,28 @@ impl AppRuntime {
         })
     }
 
+    async fn fetch_mesh_ui(&self) -> MeshUiSnapshot {
+        if let Some(bridge) = &self.ble_bridge {
+            if let Some(ui) = bridge.get_state().await {
+                return ui;
+            }
+        }
+        self.mesh.ui_snapshot()
+    }
+
+    async fn mesh_is_active(&self) -> bool {
+        if let Some(bridge) = &self.ble_bridge {
+            if let Some(ui) = bridge.get_state().await {
+                return ui.transport_state == MeshTransportState::Active;
+            }
+            return false;
+        }
+        self.mesh.is_active()
+    }
+
     pub async fn get_state_response(&self) -> AppStateResponse {
+        let mesh_ui = self.fetch_mesh_ui().await;
         let guard = self.inner.read().await;
-        let mesh_ui = self.mesh.ui_snapshot();
         let mut effective_snap = guard.snapshot.clone();
         let mut is_via_mesh = false;
         if let Some(relayed) = &mesh_ui.latest_relayed_summary {
@@ -167,6 +205,7 @@ impl AppRuntime {
                 let watchlist = guard.watchlist.clone();
                 let now_ms = Utc::now().timestamp_millis();
 
+                let mut post_interrupt_msg: Option<String> = None;
                 if interrupted_now {
                     push_alert(
                         &mut guard,
@@ -178,15 +217,9 @@ impl AppRuntime {
                             fresh.statistics.imminent_count
                         ),
                     );
-                    if self.mesh.is_active() {
-                        let msg = break_announcement::interrupted(fresh.statistics.imminent_count);
-                        self.mesh.send_shift_message(&msg);
-                    }
-                }
-
-                // Rate-limited public board snapshot relay over Nearby Bluetooth Mesh (no watchlists)
-                if self.mesh.is_active() {
-                    self.mesh.broadcast_public_board_snapshot(&fresh, false);
+                    post_interrupt_msg = Some(break_announcement::interrupted(
+                        fresh.statistics.imminent_count,
+                    ));
                 }
 
                 dispatch_alerts(
@@ -201,6 +234,14 @@ impl AppRuntime {
                 guard.snapshot = Some(fresh.clone());
                 if guard.preferences.auto_refresh_enabled {
                     guard.next_auto_refresh_in_sec = Some(AUTO_REFRESH_INTERVAL_SECS);
+                }
+                drop(guard);
+
+                if let Some(msg) = post_interrupt_msg {
+                    let _ = self.send_mesh_message(&msg).await;
+                }
+                if self.mesh_is_active().await {
+                    let _ = self.broadcast_mesh_snapshot(&fresh, false).await;
                 }
                 Ok(fresh)
             }
@@ -293,9 +334,10 @@ impl AppRuntime {
             "Guarded Break Started",
             format!("{safe_mins}-min break started (back ~{return_label}). Shift Mode & Imminent alerts are active."),
         );
-        if self.mesh.is_active() {
+        drop(guard);
+        if self.mesh_is_active().await {
             let msg = break_announcement::started(safe_mins, Some(&return_label));
-            self.mesh.send_shift_message(&msg);
+            let _ = self.send_mesh_message(&msg).await;
         }
         brk
     }
@@ -310,17 +352,50 @@ impl AppRuntime {
             guard.active_break = None;
             active
         };
-        if had_active && self.mesh.is_active() {
+        if had_active && self.mesh_is_active().await {
             let msg = break_announcement::returned();
-            self.mesh.send_shift_message(&msg);
+            let _ = self.send_mesh_message(&msg).await;
         }
     }
 
     pub async fn toggle_mesh(&self, enabled: bool) {
+        if let Some(bridge) = &self.ble_bridge {
+            match bridge.toggle(enabled).await {
+                Some(ui) => {
+                    if enabled && ui.transport_state == MeshTransportState::Active {
+                        let active_brk = self.inner.read().await.active_break.clone();
+                        if let Some(brk) = active_brk {
+                            if !brk.interrupted_by_imminent && brk.remaining_sec > 0 {
+                                let mins_left = ((brk.remaining_sec + 59) / 60).max(5);
+                                let msg = break_announcement::started(
+                                    mins_left,
+                                    Some(&brk.return_time_label),
+                                );
+                                let _ = bridge.send_message(&msg).await;
+                            }
+                        }
+                    }
+                    return;
+                }
+                None => {
+                    if enabled {
+                        self.mesh.set_transport_status(
+                            MeshTransportState::Off,
+                            false,
+                            Some("Windows Bluetooth helper is not running yet. Open Cook County Release Monitor from your Desktop or Start Menu shortcut once to enable Bluetooth in your Windows user session.".to_string()),
+                        );
+                    } else {
+                        self.mesh.stop_mesh();
+                    }
+                    return;
+                }
+            }
+        }
+
         if enabled {
             self.mesh.start_mesh();
             // Wait briefly for WinRT BLE startup to report initial adapter status
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             if self.mesh.is_active() {
                 let active_brk = self.inner.read().await.active_break.clone();
                 if let Some(brk) = active_brk {
@@ -336,11 +411,17 @@ impl AppRuntime {
         }
     }
 
-    pub fn send_mesh_message(&self, text: &str) -> bool {
+    pub async fn send_mesh_message(&self, text: &str) -> bool {
+        if let Some(bridge) = &self.ble_bridge {
+            return bridge.send_message(text).await.is_some();
+        }
         self.mesh.send_shift_message(text)
     }
 
-    pub fn send_mesh_beacon(&self, code: &str) -> bool {
+    pub async fn send_mesh_beacon(&self, code: &str) -> bool {
+        if let Some(bridge) = &self.ble_bridge {
+            return bridge.send_beacon(code).await.is_some();
+        }
         if let Some(wire) = beacon_wire_text(code) {
             self.mesh.send_shift_message(wire)
         } else {
@@ -348,18 +429,37 @@ impl AppRuntime {
         }
     }
 
-    pub fn toggle_mute_peer(&self, peer_id_hex: &str) {
+    pub async fn toggle_mute_peer(&self, peer_id_hex: &str) {
+        if let Some(bridge) = &self.ble_bridge {
+            let _ = bridge.toggle_mute(peer_id_hex).await;
+            return;
+        }
         self.mesh.toggle_mute_peer(peer_id_hex);
     }
 
-    pub fn clear_mesh_history(&self) {
+    pub async fn clear_mesh_history(&self) {
+        if let Some(bridge) = &self.ble_bridge {
+            let _ = bridge.clear().await;
+            return;
+        }
         self.mesh.clear_local_history();
+    }
+
+    pub fn shutdown_mesh(&self) {
+        self.mesh.stop_mesh();
+    }
+
+    async fn broadcast_mesh_snapshot(&self, snap: &QueueSnapshot, force: bool) -> bool {
+        if let Some(bridge) = &self.ble_bridge {
+            return bridge.broadcast_board(snap, force).await.is_some();
+        }
+        self.mesh.broadcast_public_board_snapshot(snap, force)
     }
 
     pub async fn broadcast_mesh_board(&self) -> bool {
         let snap = self.inner.read().await.snapshot.clone();
         if let Some(s) = snap {
-            self.mesh.broadcast_public_board_snapshot(&s, true)
+            self.broadcast_mesh_snapshot(&s, true).await
         } else {
             false
         }
@@ -394,6 +494,7 @@ impl AppRuntime {
                 }
                 _ = interval.tick() => {
                     let mut should_refresh = false;
+                    let mut completed_break_msg: Option<String> = None;
                     {
                         let mut guard = self.inner.write().await;
 
@@ -417,10 +518,7 @@ impl AppRuntime {
                                 "Break Timer Complete",
                                 format!("Your {mins}-min volunteer break ended — syncing live Division 5 board."),
                             );
-                            if self.mesh.is_active() {
-                                let msg = break_announcement::completed(mins);
-                                self.mesh.send_shift_message(&msg);
-                            }
+                            completed_break_msg = Some(break_announcement::completed(mins));
                             should_refresh = true;
                         }
 
@@ -436,6 +534,11 @@ impl AppRuntime {
                         }
                     }
 
+                    if let Some(msg) = completed_break_msg {
+                        if self.mesh_is_active().await {
+                            let _ = self.send_mesh_message(&msg).await;
+                        }
+                    }
                     if should_refresh {
                         let _ = self.refresh_queue().await;
                     }

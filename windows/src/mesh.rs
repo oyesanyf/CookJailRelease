@@ -807,7 +807,7 @@ pub mod break_announcement {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeshUiSnapshot {
     pub transport_state: MeshTransportState,

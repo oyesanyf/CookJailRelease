@@ -352,7 +352,7 @@ async fn api_mesh_message(
     State(rt): State<Arc<AppRuntime>>,
     Json(req): Json<MeshMessageRequest>,
 ) -> impl IntoResponse {
-    let _ = rt.send_mesh_message(&req.text);
+    let _ = rt.send_mesh_message(&req.text).await;
     Json(rt.get_state_response().await)
 }
 
@@ -360,7 +360,7 @@ async fn api_mesh_beacon(
     State(rt): State<Arc<AppRuntime>>,
     Json(req): Json<MeshBeaconRequest>,
 ) -> impl IntoResponse {
-    let _ = rt.send_mesh_beacon(&req.beacon);
+    let _ = rt.send_mesh_beacon(&req.beacon).await;
     Json(rt.get_state_response().await)
 }
 
@@ -368,12 +368,12 @@ async fn api_mesh_mute(
     State(rt): State<Arc<AppRuntime>>,
     Json(req): Json<MeshMuteRequest>,
 ) -> impl IntoResponse {
-    rt.toggle_mute_peer(&req.peer_id_hex);
+    rt.toggle_mute_peer(&req.peer_id_hex).await;
     Json(rt.get_state_response().await)
 }
 
 async fn api_mesh_clear(State(rt): State<Arc<AppRuntime>>) -> impl IntoResponse {
-    rt.clear_mesh_history();
+    rt.clear_mesh_history().await;
     Json(rt.get_state_response().await)
 }
 

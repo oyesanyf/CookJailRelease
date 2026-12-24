@@ -69,11 +69,25 @@ pub fn run_as_windows_service(port: u16) -> Result<(), String> {
     fn windows_service_main(_arguments: Vec<OsString>) {
         let port = *SERVICE_PORT.get().unwrap_or(&DEFAULT_PORT);
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let status_handle_cell: Arc<OnceLock<service_control_handler::ServiceStatusHandle>> =
+            Arc::new(OnceLock::new());
+        let status_for_handler = Arc::clone(&status_handle_cell);
 
         let event_handler = move |control_event| -> ServiceControlHandlerResult {
             match control_event {
                 ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
                 ServiceControl::Stop | ServiceControl::Shutdown => {
+                    if let Some(handle) = status_for_handler.get() {
+                        let _ = handle.set_service_status(ServiceStatus {
+                            service_type: ServiceType::OWN_PROCESS,
+                            current_state: ServiceState::StopPending,
+                            controls_accepted: ServiceControlAccept::empty(),
+                            exit_code: ServiceExitCode::Win32(0),
+                            checkpoint: 1,
+                            wait_hint: Duration::from_secs(3),
+                            process_id: None,
+                        });
+                    }
                     let _ = shutdown_tx.send(true);
                     ServiceControlHandlerResult::NoError
                 }
@@ -86,50 +100,72 @@ pub fn run_as_windows_service(port: u16) -> Result<(), String> {
         else {
             return;
         };
+        let _ = status_handle_cell.set(status_handle);
 
-        let _ = status_handle.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: ServiceState::StartPending,
-            controls_accepted: ServiceControlAccept::empty(),
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::from_secs(10),
-            process_id: None,
-        });
+        if let Some(handle) = status_handle_cell.get() {
+            let _ = handle.set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: ServiceState::StartPending,
+                controls_accepted: ServiceControlAccept::empty(),
+                exit_code: ServiceExitCode::Win32(0),
+                checkpoint: 0,
+                wait_hint: Duration::from_secs(10),
+                process_id: None,
+            });
+        }
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("tokio runtime for Windows service");
 
-        let _ = status_handle.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: ServiceState::Running,
-            controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::default(),
-            process_id: None,
-        });
+        if let Some(handle) = status_handle_cell.get() {
+            let _ = handle.set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: ServiceState::Running,
+                controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+                exit_code: ServiceExitCode::Win32(0),
+                checkpoint: 0,
+                wait_hint: Duration::default(),
+                process_id: None,
+            });
+        }
 
         let store = LocalDataStore::new(LocalDataStore::default_dir(true));
         let app_rt = AppRuntime::new(store, true);
 
         rt.block_on(async move {
-            let bg_handle = tokio::spawn(Arc::clone(&app_rt).run_background_loop(shutdown_rx.clone()));
-            let _ = run_http_server(Arc::clone(&app_rt), port, shutdown_rx).await;
-            let _ = bg_handle.await;
-        });
+            let mut bg_handle =
+                tokio::spawn(Arc::clone(&app_rt).run_background_loop(shutdown_rx.clone()));
+            let mut srv_handle =
+                tokio::spawn(run_http_server(Arc::clone(&app_rt), port, shutdown_rx.clone()));
+            let mut wait_stop = shutdown_rx;
+            let _ = wait_stop.changed().await;
 
-        let _ = status_handle.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state: ServiceState::Stopped,
-            controls_accepted: ServiceControlAccept::empty(),
-            exit_code: ServiceExitCode::Win32(0),
-            checkpoint: 0,
-            wait_hint: Duration::default(),
-            process_id: None,
+            // Immediately stop BLE radio and cap teardown at 1.5s so open browser keep-alive
+            // connections or in-flight CCSO fetches can NEVER stall an MSI upgrade.
+            app_rt.shutdown_mesh();
+            let _ = tokio::time::timeout(Duration::from_millis(1500), async {
+                let _ = (&mut srv_handle).await;
+                let _ = (&mut bg_handle).await;
+            })
+            .await;
+            srv_handle.abort();
+            bg_handle.abort();
         });
+        rt.shutdown_timeout(Duration::from_millis(500));
+
+        if let Some(handle) = status_handle_cell.get() {
+            let _ = handle.set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: ServiceState::Stopped,
+                controls_accepted: ServiceControlAccept::empty(),
+                exit_code: ServiceExitCode::Win32(0),
+                checkpoint: 0,
+                wait_hint: Duration::default(),
+                process_id: None,
+            });
+        }
     }
 
     service_dispatcher::start(WINDOWS_SERVICE_NAME, ffi_service_main)

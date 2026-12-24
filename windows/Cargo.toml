@@ -1,6 +1,6 @@
 [package]
 name = "cook-jail-release-windows"
-version = "1.3.3"
+version = "1.3.4"
 edition = "2021"
 description = "Independent Cook County Jail (Division 5) release queue monitor — Windows Service, Desktop App & Bitchat v2 BLE Mesh"
 authors = ["Cook County Release Monitor Contributors"]

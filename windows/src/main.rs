@@ -1,4 +1,5 @@
 mod analytics;
+mod ble_bridge;
 mod ble_windows;
 mod mesh;
 mod models;
@@ -10,6 +11,9 @@ mod state;
 mod storage;
 mod web_server;
 
+use crate::ble_bridge::{
+    ensure_ble_bridge_running, run_ble_bridge_server, DEFAULT_BLE_BRIDGE_PORT,
+};
 use crate::scraper_client::DischargeRepository;
 use crate::service::{
     open_desktop_app_window, probe_local_service, run_as_windows_service, DEFAULT_PORT,
@@ -20,7 +24,7 @@ use crate::web_server::run_http_server;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-fn parse_port(args: &[String]) -> u16 {
+fn parse_port_with_default(args: &[String], default_port: u16) -> u16 {
     for idx in 0..args.len() {
         if args[idx] == "--port" {
             if let Some(val) = args.get(idx + 1) {
@@ -32,7 +36,7 @@ fn parse_port(args: &[String]) -> u16 {
             }
         }
     }
-    DEFAULT_PORT
+    default_port
 }
 
 fn main() {
@@ -44,7 +48,15 @@ fn main() {
         .init();
 
     let args: Vec<String> = std::env::args().collect();
-    let port = parse_port(&args);
+    let is_ble_bridge = args.iter().any(|a| a == "--ble-bridge");
+    let port = parse_port_with_default(
+        &args,
+        if is_ble_bridge {
+            DEFAULT_BLE_BRIDGE_PORT
+        } else {
+            DEFAULT_PORT
+        },
+    );
 
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("Cook County Release Monitor {}", env!("CARGO_PKG_VERSION"));
@@ -57,6 +69,7 @@ fn main() {
              Usage:\n\
                cook-jail-release-windows.exe              Open desktop dashboard (connects to service or runs local server)\n\
                cook-jail-release-windows.exe --service    Run as Windows Service (CookJailReleaseService)\n\
+               cook-jail-release-windows.exe --ble-bridge Run User-Session WinRT BLE Companion Bridge (127.0.0.1:47391)\n\
                cook-jail-release-windows.exe --server     Run foreground local server on http://127.0.0.1:<port>\n\
                cook-jail-release-windows.exe --check-once Fetch live Cook County discharge board once and print summary\n\
                cook-jail-release-windows.exe --port <N>   Override loopback HTTP port (default: {DEFAULT_PORT})",
@@ -70,6 +83,17 @@ fn main() {
             eprintln!("Service error: {err}");
             std::process::exit(1);
         }
+        return;
+    }
+
+    if is_ble_bridge {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime for BLE bridge");
+        rt.block_on(async move {
+            let _ = run_ble_bridge_server(port).await;
+        });
         return;
     }
 
@@ -111,7 +135,9 @@ fn main() {
 
     rt.block_on(async move {
         if !foreground_server_only && probe_local_service(port).await {
-            // Windows Service (or existing local server) is already running -> open app window immediately!
+            // Windows Service (Session 0) is running -> ensure User-Session BLE Companion Bridge
+            // is running in Session 1 for full WinRT Bluetooth access, then open dashboard window!
+            ensure_ble_bridge_running(DEFAULT_BLE_BRIDGE_PORT).await;
             open_desktop_app_window(port);
             return;
         }
@@ -677,5 +703,92 @@ mod tests {
         assert_eq!(laptop.ui_snapshot().messages.len(), 1);
         laptop.clear_local_history();
         assert_eq!(laptop.ui_snapshot().messages.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn service_mode_proxies_mesh_chat_through_user_session_ble_bridge() {
+        use crate::ble_bridge::{build_bridge_router, BleBridgeClient};
+        use crate::mesh::{
+            split_into_frames, MeshController, MeshTransportState, DEFAULT_MAX_FRAME_BYTES,
+        };
+
+        // 1. Start User-Session BLE Companion Bridge on an ephemeral loopback port
+        let bridge_mesh = MeshController::new();
+        let (bridge_tx, mut bridge_rx) = tokio::sync::mpsc::channel(16);
+        bridge_mesh.set_transport_status(
+            MeshTransportState::Active,
+            true,
+            Some("User-session bridge active".to_string()),
+        );
+        bridge_mesh.attach_test_outbound_channel(bridge_tx);
+
+        let bridge_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bridge_port = bridge_listener.local_addr().unwrap().port();
+        let bridge_router = build_bridge_router(Arc::clone(&bridge_mesh));
+        tokio::spawn(async move {
+            let _ = axum::serve(bridge_listener, bridge_router).await;
+        });
+
+        // 2. Wire Session-0 Windows Service AppRuntime to the loopback BLE bridge
+        let tmp_dir: PathBuf = std::env::temp_dir().join(format!(
+            "ccrm_bridge_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let store = LocalDataStore::new(tmp_dir.clone());
+        let repo = DischargeRepository::new(store.clone());
+        let runtime = AppRuntime::with_repo_and_bridge(
+            store,
+            repo,
+            true,
+            Some(BleBridgeClient::with_base_url(format!(
+                "http://127.0.0.1:{bridge_port}"
+            ))),
+        );
+
+        // 3. Send message from Windows Service -> BLE Bridge -> Remote Phone
+        assert!(runtime
+            .send_mesh_message("Hello from CookJailReleaseService via User-Session BLE Bridge!")
+            .await);
+        let outbound_pkt = bridge_rx.try_recv().expect("bridge emitted BLE packet");
+        let remote_phone = MeshController::new();
+        for frame in split_into_frames(&outbound_pkt, DEFAULT_MAX_FRAME_BYTES) {
+            remote_phone.handle_incoming_frame(&frame, -52);
+        }
+        assert_eq!(remote_phone.ui_snapshot().messages.len(), 1);
+        assert_eq!(
+            remote_phone.ui_snapshot().messages[0].text,
+            "Hello from CookJailReleaseService via User-Session BLE Bridge!"
+        );
+
+        // 4. Remote Phone -> BLE Bridge -> Windows Service /api/state
+        let (phone_tx, mut phone_rx) = tokio::sync::mpsc::channel(16);
+        remote_phone.set_transport_status(MeshTransportState::Active, true, None);
+        remote_phone.attach_test_outbound_channel(phone_tx);
+        remote_phone.enqueue_announce();
+        assert!(remote_phone.send_shift_message("Received on Android — Div 5 clear!"));
+        while let Ok(pkt) = phone_rx.try_recv() {
+            for frame in split_into_frames(&pkt, DEFAULT_MAX_FRAME_BYTES) {
+                bridge_mesh.handle_incoming_frame(&frame, -56);
+            }
+        }
+
+        let svc_state = runtime.get_state_response().await;
+        assert!(svc_state.service_mode);
+        assert_eq!(svc_state.mesh.transport_state, MeshTransportState::Active);
+        assert_eq!(svc_state.mesh.peers.len(), 1);
+        assert_eq!(svc_state.mesh.messages.len(), 2);
+        assert_eq!(
+            svc_state.mesh.messages[1].text,
+            "Received on Android — Div 5 clear!"
+        );
+
+        // 5. Mute and Clear propagate cleanly across the bridge
+        let phone_id = svc_state.mesh.messages[1].sender_id_hex.clone();
+        runtime.toggle_mute_peer(&phone_id).await;
+        assert_eq!(runtime.get_state_response().await.mesh.messages.len(), 1);
+        runtime.clear_mesh_history().await;
+        assert_eq!(runtime.get_state_response().await.mesh.messages.len(), 0);
+
+        let _ = std::fs::remove_dir_all(tmp_dir);
     }
 }

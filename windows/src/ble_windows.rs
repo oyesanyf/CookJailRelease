@@ -30,7 +30,7 @@ pub fn spawn_ble_transport(
         BluetoothAdapter, BluetoothAddressType, BluetoothCacheMode, BluetoothError,
         BluetoothLEDevice,
     };
-    use windows::Devices::Radios::RadioState;
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
     use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::{DataReader, DataWriter, IBuffer};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -116,47 +116,68 @@ pub fn spawn_ble_transport(
             let service_guid = GUID::from_u128(BITCHAT_SERVICE_UUID_U128);
             let char_guid = GUID::from_u128(BITCHAT_CHARACTERISTIC_UUID_U128);
 
-            // 1. Probe default Bluetooth adapter & LE support
-            let adapter = match BluetoothAdapter::GetDefaultAsync().and_then(|op| op.get()) {
-                Ok(a) => a,
-                Err(_) => {
-                    controller.set_transport_status(
-                        MeshTransportState::Unsupported,
-                        false,
-                        Some("No Bluetooth Low Energy adapter found on this PC.".to_string()),
-                    );
-                    if com_inited {
-                        unsafe { CoUninitialize() };
-                    }
-                    return;
-                }
-            };
+            // 1. Probe default Bluetooth adapter & LE support (non-fatal fallback for Windows 11 quirks)
+            let mut can_try_peripheral = true;
+            let mut adapter_diag: Option<String> = None;
 
-            if !adapter.IsLowEnergySupported().unwrap_or(false) {
-                controller.set_transport_status(
-                    MeshTransportState::Unsupported,
-                    false,
-                    Some("This PC's Bluetooth hardware does not support Bluetooth Low Energy.".to_string()),
-                );
-                if com_inited {
-                    unsafe { CoUninitialize() };
-                }
-                return;
-            }
-
-            if let Ok(radio) = adapter.GetRadioAsync().and_then(|op| op.get()) {
-                if let Ok(state) = radio.State() {
-                    if state != RadioState::On {
+            match BluetoothAdapter::GetDefaultAsync().and_then(|op| op.get()) {
+                Ok(adapter) => {
+                    if !adapter.IsLowEnergySupported().unwrap_or(false) {
                         controller.set_transport_status(
-                            MeshTransportState::BluetoothDisabled,
+                            MeshTransportState::Unsupported,
                             false,
-                            Some("Bluetooth is turned OFF in Windows Settings. Enable Bluetooth and toggle Nearby Chat back ON.".to_string()),
+                            Some("This PC's Bluetooth hardware does not support Bluetooth Low Energy.".to_string()),
                         );
                         if com_inited {
                             unsafe { CoUninitialize() };
                         }
                         return;
                     }
+                    if let Ok(radio) = adapter.GetRadioAsync().and_then(|op| op.get()) {
+                        if let Ok(state) = radio.State() {
+                            if state != RadioState::On {
+                                controller.set_transport_status(
+                                    MeshTransportState::BluetoothDisabled,
+                                    false,
+                                    Some("Bluetooth is turned OFF in Windows Settings. Enable Bluetooth and toggle Nearby Chat back ON.".to_string()),
+                                );
+                                if com_inited {
+                                    unsafe { CoUninitialize() };
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    can_try_peripheral = adapter.IsPeripheralRoleSupported().unwrap_or(false);
+                }
+                Err(err) => {
+                    // On Windows 11, GetDefaultAsync() can return null/Err when Bluetooth is turned OFF
+                    // in Quick Settings; check Radio::GetRadiosAsync() first before falling through.
+                    let mut bt_radio_off = false;
+                    if let Ok(radios) = Radio::GetRadiosAsync().and_then(|op| op.get()) {
+                        let count = radios.Size().unwrap_or(0);
+                        for i in 0..count {
+                            if let Ok(r) = radios.GetAt(i) {
+                                if r.Kind().ok() == Some(RadioKind::Bluetooth)
+                                    && r.State().ok() != Some(RadioState::On)
+                                {
+                                    bt_radio_off = true;
+                                }
+                            }
+                        }
+                    }
+                    if bt_radio_off {
+                        controller.set_transport_status(
+                            MeshTransportState::BluetoothDisabled,
+                            false,
+                            Some("Bluetooth is turned OFF in Windows Settings. Turn Bluetooth ON and toggle Nearby Chat back ON.".to_string()),
+                        );
+                        if com_inited {
+                            unsafe { CoUninitialize() };
+                        }
+                        return;
+                    }
+                    adapter_diag = Some(err.to_string());
                 }
             }
 
@@ -165,7 +186,7 @@ pub fn spawn_ble_transport(
             let mut local_char: Option<GattLocalCharacteristic> = None;
             let mut peripheral_active = false;
 
-            if adapter.IsPeripheralRoleSupported().unwrap_or(false) {
+            if can_try_peripheral {
                 if let Ok(create_res) =
                     GattServiceProvider::CreateAsync(service_guid).and_then(|op| op.get())
                 {
@@ -309,10 +330,16 @@ pub fn spawn_ble_transport(
                 if let Some(p) = gatt_provider.take() {
                     let _ = p.StopAdvertising();
                 }
+                let detail = match adapter_diag {
+                    Some(d) => format!(
+                        "Bluetooth Low Energy unavailable ({d}; scanner: {e}). Confirm Bluetooth is ON in Windows Settings."
+                    ),
+                    None => format!("Windows BLE scan start failed: {e}"),
+                };
                 controller.set_transport_status(
-                    MeshTransportState::Off,
+                    MeshTransportState::Unsupported,
                     false,
-                    Some(format!("Windows BLE scan start failed: {e}")),
+                    Some(detail),
                 );
                 if com_inited {
                     unsafe { CoUninitialize() };
